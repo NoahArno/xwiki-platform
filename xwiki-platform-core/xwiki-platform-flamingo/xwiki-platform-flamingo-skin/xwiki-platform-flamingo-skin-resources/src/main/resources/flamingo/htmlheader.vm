@@ -125,6 +125,72 @@
     <!-- com.xpn.xwiki.plugin.skinx.LinkExtensionPlugin -->
     #template("stylesheets.vm")
     #template("javascript.vm")
+    ## ---------------------------------------------------------------------------------------------------------------
+    ## Stable short links: replace the address bar with /p/{code} so that copying it gives a short link, and copy the
+    ## short link when the "Copy Link" menu entry is clicked.
+    ## ---------------------------------------------------------------------------------------------------------------
+    #set ($shortLinkService = $services.shortlink)
+    #if ("$!xcontext.action" == 'view' && "$!doc" != '' && $shortLinkService)
+      #set ($shortLinkCode = $shortLinkService.getCode($doc.documentReference))
+      #if ("$!shortLinkCode" != '')
+        <script>
+        //<![CDATA[
+        (function() {
+          var contextPath = "$escapetool.javascript($request.contextPath)";
+          var shortPath = contextPath + '/p/' + "$escapetool.javascript($shortLinkCode)";
+          if (window.location.pathname.indexOf(contextPath + '/p/') !== 0 && window.location.search === '') {
+            if (window.history && window.history.replaceState) {
+              window.history.replaceState(null, '', shortPath + window.location.hash);
+            }
+          }
+          var copiedLabel = "$escapetool.javascript($services.localization.render('core.menu.shortlink.copied'))";
+          function restore(link, label) {
+            window.setTimeout(function() {
+              link.textContent = label;
+            }, 2000);
+          }
+          function fallbackCopy(text) {
+            var textarea = document.createElement('textarea');
+            textarea.value = text;
+            textarea.style.position = 'fixed';
+            textarea.style.opacity = '0';
+            document.body.appendChild(textarea);
+            textarea.select();
+            try {
+              document.execCommand('copy');
+            } catch (e) {
+              // Nothing else we can do.
+            }
+            document.body.removeChild(textarea);
+          }
+          document.addEventListener('click', function(event) {
+            var link = event.target.closest ? event.target.closest('a.shortlink-copy') : null;
+            if (!link) {
+              return;
+            }
+            event.preventDefault();
+            var label = link.textContent;
+            var url = link.href;
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+              navigator.clipboard.writeText(url).then(function() {
+                link.textContent = copiedLabel;
+                restore(link, label);
+              }, function() {
+                fallbackCopy(url);
+                link.textContent = copiedLabel;
+                restore(link, label);
+              });
+            } else {
+              fallbackCopy(url);
+              link.textContent = copiedLabel;
+              restore(link, label);
+            }
+          });
+        })();
+        //]]>
+        </script>
+      #end
+    #end
   </head>
   #set($bodyTagName = 'body')
 #else ## Portlet Mode

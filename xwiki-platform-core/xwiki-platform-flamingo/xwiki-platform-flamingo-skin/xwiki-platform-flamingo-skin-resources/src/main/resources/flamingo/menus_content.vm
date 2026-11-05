@@ -413,6 +413,20 @@
       $xwiki.jsx.use('XWiki.SharePage')
       $xwiki.ssx.use('XWiki.SharePage')
     #end
+    ##
+    ## COPY SHORT LINK
+    ##
+    #set ($shortLinkObject = $doc.getObject('XWiki.ShortLinkCodeClass'))
+    #set ($shortLinkCode = '')
+    #if ($shortLinkObject)
+      #set ($shortLinkCode = "$!shortLinkObject.getValue('code')")
+    #end
+    #if ($shortLinkCode != '')
+      #define ($shortLink)
+        #submenuitem("$request.contextPath/p/$shortLinkCode" $services.localization.render('core.menu.shortlink') 'tmActionShortLink' 'shortlink-copy' 'link' $extraAttributes)
+      #end
+      #set ($discard = $staticExtensions.add( { 'content': $shortLink, 'order': 115000}))
+    #end
   #end
   ##
   ## Display all the extensions points, including the static ones

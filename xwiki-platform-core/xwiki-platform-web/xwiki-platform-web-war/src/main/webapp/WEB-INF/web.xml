@@ -452,4 +452,15 @@
     <servlet-name>ZhixiOAuth2LoginServlet</servlet-name>
     <url-pattern>/zhixi-login</url-pattern>
   </servlet-mapping>
+
+  <!-- Stable short links for pages: /xwiki/p/{code} -->
+  <servlet>
+    <servlet-name>ShortLinkServlet</servlet-name>
+    <servlet-class>org.xwiki.shortlink.internal.ShortLinkServlet</servlet-class>
+    <load-on-startup>0</load-on-startup>
+  </servlet>
+  <servlet-mapping>
+    <servlet-name>ShortLinkServlet</servlet-name>
+    <url-pattern>/p/*</url-pattern>
+  </servlet-mapping>
 </web-app>

@@ -1,0 +1,5 @@
+org.xwiki.shortlink.internal.ShortLinkCodeClassInitializer
+org.xwiki.shortlink.internal.ShortLinkCodeGenerator
+org.xwiki.shortlink.internal.DefaultShortLinkManager
+org.xwiki.shortlink.internal.ShortLinkDocumentListener
+org.xwiki.shortlink.script.ShortLinkScriptService

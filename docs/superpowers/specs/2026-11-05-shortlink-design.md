@@ -1,7 +1,7 @@
 # 页面短链（Confluence 风格 pageId 分享）设计
 
 日期：2026-11-05
-状态：已评审，待实施
+状态：已评审，已实施
 
 ## 1. 背景与目标
 
@@ -65,7 +65,7 @@
 
 ## 6. 前端行为
 
-1. **地址栏替换**：在 `menus_content.vm` 内联一段脚本（随页面菜单一起输出），满足以下全部条件时执行 `history.replaceState`，保留 `location.hash`：
+1. **地址栏替换**：在 `htmlheader.vm`（每个页面都会渲染）内联一段脚本，通过 `$services.shortlink.getCode()` 取码，满足以下全部条件时执行 `history.replaceState`，保留 `location.hash`：
    - 当前动作是 `view`；
    - 无 `xpage`、`viewer`、`rev`、`xredirect` 参数；
    - 页面有短码；
@@ -109,9 +109,11 @@
 
 ## 9. 部署
 
-1. 新增模块 `xwiki-platform-core/xwiki-platform-shortlink/xwiki-platform-shortlink-default`（JAR），注册到 `xwiki-platform-core/pom.xml`。
+1. 新增模块 `xwiki-platform-core/xwiki-platform-shortlink/xwiki-platform-shortlink-default`（JAR），注册到
+   `xwiki-platform-core/pom.xml` 与 `xwiki-platform-distribution-war-dependencies/pom.xml`。
 2. `web.xml` 增加 `ShortLinkServlet` 的 `<servlet>` 与 `/p/*` 映射（需重新打 WAR 或更新已部署的 `web.xml`）。
-3. 修改 `menus_content.vm`（菜单项 + 地址栏脚本），随 `xwiki-platform-flamingo-skin-resources` 一起打包。
+3. 修改 `htmlheader.vm`（地址栏脚本）与 `menus_content.vm`（"复制链接"菜单项），随
+   `xwiki-platform-flamingo-skin-resources` 一起打包；本地化 key 加在 `ApplicationResources*.properties`。
 4. 重启后执行 `tools/shortlink/backfill.groovy`（管理员、programming rights）完成存量回填。
 5. 抽查 10 条短链与 10 条老长链。
 
