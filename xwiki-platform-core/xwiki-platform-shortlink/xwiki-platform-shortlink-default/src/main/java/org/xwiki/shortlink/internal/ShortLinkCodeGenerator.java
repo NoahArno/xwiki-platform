@@ -33,7 +33,7 @@ import org.xwiki.component.annotation.Component;
  * @version $Id$
  * @since 18.1.0
  */
-@Component
+@Component(roles = ShortLinkCodeGenerator.class)
 @Singleton
 public class ShortLinkCodeGenerator
 {

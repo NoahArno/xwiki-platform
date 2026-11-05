@@ -100,7 +100,7 @@ class DefaultShortLinkManagerTest
     }
 
     @Test
-    void resolveReturnsLocalizedDocument() throws Exception
+    void resolveReturnsTheDefaultDocumentEvenForATranslationRow() throws Exception
     {
         Query query = mock(Query.class);
         when(this.queryManager.createQuery(anyString(), eq(Query.XWQL))).thenReturn(query);
@@ -111,7 +111,7 @@ class DefaultShortLinkManagerTest
 
         DocumentReference reference = this.manager.resolve("AbCdEf23");
 
-        assertEquals(new DocumentReference("xwiki", "Space", "Page", Locale.FRENCH), reference);
+        assertEquals(new DocumentReference("xwiki", "Space", "Page"), reference);
     }
 
     @Test
@@ -128,6 +128,24 @@ class DefaultShortLinkManagerTest
             this.manager.isCodeUsedByOtherDocument("AbCdEf23", new DocumentReference("xwiki", "Space", "Page")));
         assertEquals(true,
             this.manager.isCodeUsedByOtherDocument("AbCdEf23", new DocumentReference("xwiki", "Other", "Page")));
+    }
+
+    @Test
+    void isCodeUsedByOtherDocumentIgnoresTheLocaleOfTheSameDocument() throws Exception
+    {
+        Query query = mock(Query.class);
+        when(this.queryManager.createQuery(anyString(), eq(Query.XWQL))).thenReturn(query);
+        Object[] row = { "Space.Page", "fr" };
+        doReturn(Collections.singletonList(row)).when(query).execute();
+        when(this.documentReferenceResolver.resolve("Space.Page"))
+            .thenReturn(new DocumentReference("xwiki", "Space", "Page"));
+
+        // The reference coming from the stored document uses Locale.ROOT while the resolved one has no locale.
+        assertEquals(false, this.manager.isCodeUsedByOtherDocument("AbCdEf23",
+            new DocumentReference("xwiki", "Space", "Page", Locale.ROOT)));
+        // The same translation must also be recognized as the same document.
+        assertEquals(false, this.manager.isCodeUsedByOtherDocument("AbCdEf23",
+            new DocumentReference("xwiki", "Space", "Page", Locale.FRENCH)));
     }
 
     @Test

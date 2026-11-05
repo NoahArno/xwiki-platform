@@ -30,6 +30,8 @@ import org.xwiki.script.service.ScriptService;
 import org.xwiki.shortlink.ShortLinkException;
 import org.xwiki.shortlink.ShortLinkManager;
 
+import com.xpn.xwiki.api.Document;
+
 /**
  * Script service exposing short links to Velocity and Groovy, mainly for the backfill script.
  *
@@ -71,6 +73,25 @@ public class ShortLinkScriptService implements ScriptService
             return this.shortLinkManager.getOrCreateCode(documentReference);
         } catch (ShortLinkException e) {
             this.logger.warn("为页面 [{}] 分配短链编号失败", documentReference, e);
+            return null;
+        }
+    }
+
+    /**
+     * Allocates a code for an already loaded document (avoids loading it twice in the same request).
+     *
+     * @param document the page, as exposed by the scripting API
+     * @return the short code of the page, allocating one if needed, or {@code null} on failure
+     */
+    public String getOrCreateCode(Document document)
+    {
+        if (document == null) {
+            return null;
+        }
+        try {
+            return this.shortLinkManager.getOrCreateCode(document.getDocument());
+        } catch (ShortLinkException e) {
+            this.logger.warn("为页面 [{}] 分配短链编号失败", document.getDocumentReference(), e);
             return null;
         }
     }

@@ -20,14 +20,22 @@
 import org.xwiki.query.Query
 
 // ============================ 配置 ============================
-/** true 只统计不写入；确认数量后再改成 false。 */
-final boolean dryRun = true
+// 以下参数都可以在页面 URL 上用查询参数临时覆盖，便于分段执行，例如：
+//   ?dryRun=false&offset=0&max=300
+//   ?dryRun=false&offset=300&max=300
+
+/** true 只统计不写入；确认数量后再改成 false（或 URL 传 dryRun=false）。 */
+final String dryRunParameter = request.getParameter('dryRun')
+final boolean dryRun = dryRunParameter == null ? true : dryRunParameter.toBoolean()
 
 /** 每批扫描的页面数。 */
 final int batchSize = 200
 
 /** 可选：从指定偏移量开始（用于分段执行），默认 0。 */
 final int startOffset = (request.getParameter('offset') as Integer) ?: 0
+
+/** 可选：本次最多处理多少个页面（0 表示不限制），便于分段跑。 */
+final int maxPages = (request.getParameter('max') as Integer) ?: 0
 
 final String CLASS_NAME = 'XWiki.ShortLinkCodeClass'
 
@@ -38,7 +46,7 @@ def existing = 0
 def failed = 0
 def offset = startOffset
 
-println "== 短链回填开始（dryRun=${dryRun}，batchSize=${batchSize}，offset=${startOffset}）=="
+println "== 短链回填开始（dryRun=${dryRun}，参数=${dryRunParameter}，batchSize=${batchSize}，offset=${startOffset}）=="
 
 while (true) {
     def query = services.query.xwql('select doc.fullName from Document doc order by doc.fullName')
@@ -65,7 +73,7 @@ while (true) {
                 allocated++
                 return
             }
-            def code = services.shortlink.getOrCreateCode(doc.documentReference)
+            def code = services.shortlink.getOrCreateCode(doc)
             if (code) {
                 allocated++
             } else {
@@ -78,8 +86,12 @@ while (true) {
     }
 
     offset += batchSize
-    println "-- 已扫描 ${total}，待分配/已分配 ${allocated}，已有短码 ${existing}，失败 ${failed} --"
+    println "-- 已扫描 ${total}（本段从 ${startOffset} 开始），待分配/已分配 ${allocated}，已有短码 ${existing}，失败 ${failed} --"
+
+    if (maxPages > 0 && (offset - startOffset) >= maxPages) {
+        break
+    }
 }
 
-println "== 短链回填结束：扫描 ${total}，分配 ${allocated}，已有 ${existing}，失败 ${failed} =="
+println "== 短链回填结束：扫描 ${total}，分配 ${allocated}，已有 ${existing}，失败 ${failed}（dryRun=${dryRun}）=="
 {{/groovy}}

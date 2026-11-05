@@ -23,7 +23,6 @@ import java.io.IOException;
 import java.io.PrintWriter;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
-import java.util.Locale;
 
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServlet;
@@ -153,25 +152,9 @@ public class ShortLinkServlet extends HttpServlet
     private void redirectToDocument(HttpServletRequest request, HttpServletResponse response, XWikiContext context,
         XWikiDocument document)
     {
-        String queryString = buildQueryString(request, document);
+        String queryString = StringUtils.trimToNull(request.getQueryString());
         String url = toAbsolute(request, document.getExternalURL(VIEW_ACTION, queryString, context));
         redirect(response, url);
-    }
-
-    private String buildQueryString(HttpServletRequest request, XWikiDocument document)
-    {
-        StringBuilder queryString = new StringBuilder();
-        Locale locale = document.getLocale();
-        if (locale != null && !Locale.ROOT.equals(locale)) {
-            queryString.append("language=").append(locale);
-        }
-        if (StringUtils.isNotBlank(request.getQueryString())) {
-            if (queryString.length() > 0) {
-                queryString.append('&');
-            }
-            queryString.append(request.getQueryString());
-        }
-        return queryString.length() > 0 ? queryString.toString() : null;
     }
 
     private void redirectToLogin(HttpServletRequest request, HttpServletResponse response, XWikiContext context)

@@ -49,7 +49,7 @@ import com.xpn.xwiki.objects.BaseObject;
  * @version $Id$
  * @since 18.1.0
  */
-@Component
+@Component(roles = ShortLinkManager.class)
 @Singleton
 public class DefaultShortLinkManager implements ShortLinkManager
 {
@@ -85,14 +85,19 @@ public class DefaultShortLinkManager implements ShortLinkManager
     @Override
     public String getOrCreateCode(DocumentReference documentReference) throws ShortLinkException
     {
-        XWikiContext context = getContext();
-        XWikiDocument document = getDocument(documentReference);
+        return getOrCreateCode(getDocument(documentReference));
+    }
+
+    @Override
+    public String getOrCreateCode(XWikiDocument document) throws ShortLinkException
+    {
         String code = readCode(document);
         if (code != null) {
             return code;
         }
 
         code = createUniqueCode();
+        XWikiContext context = getContext();
         try {
             BaseObject object = document.getXObject(ShortLinkCodeClassInitializer.REFERENCE, true, context);
             object.setStringValue(ShortLinkCodeClassInitializer.PROPERTY_CODE, code);
@@ -100,7 +105,7 @@ public class DefaultShortLinkManager implements ShortLinkManager
             context.getWiki().saveDocument(document, ALLOCATION_COMMENT, true, context);
         } catch (XWikiException e) {
             throw new ShortLinkException(
-                String.format("为页面 [%s] 保存短链编号失败", documentReference), e);
+                String.format("为页面 [%s] 保存短链编号失败", document.getDocumentReference()), e);
         }
         return code;
     }
@@ -156,7 +161,8 @@ public class DefaultShortLinkManager implements ShortLinkManager
             return null;
         }
         String code = object.getStringValue(ShortLinkCodeClassInitializer.PROPERTY_CODE);
-        return StringUtils.isBlank(code) ? null : code.trim();
+        String trimmedCode = StringUtils.trimToNull(code);
+        return ShortLinkCodeGenerator.isValid(trimmedCode) ? trimmedCode : null;
     }
 
     @SuppressWarnings("unchecked")
@@ -173,20 +179,19 @@ public class DefaultShortLinkManager implements ShortLinkManager
 
     private DocumentReference toDocumentReference(Object[] row)
     {
+        // XObjects are stored per document reference, ignoring the locale, so a code is shared by all the
+        // translations of a page. We therefore always resolve to the default (locale-less) document: the wiki will
+        // then display the translation matching the reader's language.
         String fullName = (String) row[0];
-        String language = row.length > 1 ? (String) row[1] : null;
-        DocumentReference reference = this.documentReferenceResolver.resolve(fullName);
-        if (StringUtils.isNotEmpty(language)) {
-            reference = new DocumentReference(reference, Locale.forLanguageTag(language.replace('_', '-')));
-        }
-        return reference;
+        return this.documentReferenceResolver.resolve(fullName);
     }
 
     private DocumentReference withoutLocale(DocumentReference reference)
     {
-        if (reference.getLocale() == null || Locale.ROOT.equals(reference.getLocale())) {
-            return reference;
-        }
+        // Always rebuild the reference without a locale: a document loaded from the store and a reference resolved
+        // from a full name don't use the same representation for the default locale (null vs Locale.ROOT), and
+        // comparing them directly would make a document look like "another document" and trigger a new code on every
+        // save.
         return new DocumentReference(reference, (Locale) null);
     }
 

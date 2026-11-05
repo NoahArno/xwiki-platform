@@ -21,6 +21,8 @@ package org.xwiki.shortlink;
 
 import org.xwiki.model.reference.DocumentReference;
 
+import com.xpn.xwiki.doc.XWikiDocument;
+
 /**
  * Stores and resolves the stable short code of a page.
  * <p>
@@ -46,6 +48,17 @@ public interface ShortLinkManager
      * @throws ShortLinkException if the code cannot be allocated
      */
     String getOrCreateCode(DocumentReference documentReference) throws ShortLinkException;
+
+    /**
+     * Same as {@link #getOrCreateCode(DocumentReference)} but reuses an already loaded document, which avoids loading
+     * the same document twice in the same request (and the Hibernate "different object with the same identifier"
+     * error that can follow).
+     *
+     * @param document the page, already loaded
+     * @return the short code
+     * @throws ShortLinkException if the code cannot be allocated
+     */
+    String getOrCreateCode(XWikiDocument document) throws ShortLinkException;
 
     /**
      * Resolves a short code to the page it points to.
