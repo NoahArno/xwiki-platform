@@ -124,6 +124,15 @@ public final class SpaceExporter
         Path packageDirectory = outputRoot.resolve(spaceKey);
         Files.createDirectories(packageDirectory);
 
+        // 归档空间照样会被导出（--all 也会选到它），但 XWiki 导入器的 archivedSpacesEnabled 默认是 false，
+        // 会把这个空间整包跳过、作业却显示成功。这里必须提前告警，并把结论写进包里（spaceStatus 属性），
+        // 让 B 侧索引页能识别出来并自动打开导入开关。
+        if (space.spaceStatus() != null && "ARCHIVED".equalsIgnoreCase(space.spaceStatus())) {
+            warnings.add("该空间在 Confluence 已归档（spaceStatus=ARCHIVED）：XWiki 导入器默认会整包跳过，"
+                + "导入时必须把 archivedSpacesEnabled 设为 true；新版 B 侧索引页会自动处理，"
+                + "手工在 Filter 页导入时请自己打开这个开关。");
+        }
+
         // 排除规则是一份"已知坏值"清单，必然有盲区，而且盲区的后果是静默的。
         // 因此把该空间实际出现的状态取值一律摆出来核对，出现未预期取值就告警。
         Map<String, Long> statusDistribution = loader.loadStatusDistribution(space.id());

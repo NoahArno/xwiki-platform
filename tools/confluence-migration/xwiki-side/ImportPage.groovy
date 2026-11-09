@@ -9,8 +9,9 @@
  *   1. 导入：列出包、显示 manifest 期望值 vs XWiki 现状，给出预填好参数的 Filter 转换链接；
  *   2. 个人空间：Confluence 的 ~user 空间在你们 fork 里是「<用户名>的个人空间」，
  *      导入前先把包里的空间 key 改过来（「准备个人空间包」），导入后按个人空间口径注册；
- *   3. 空间注册：导入对账通过后，在 <SpaceKey>.WebHome 上挂 SpaceCode.SpaceClass 对象，
+ *   3. 空间注册：导入后，在 <SpaceKey>.WebHome 上挂 SpaceCode.SpaceClass 对象，
  *      让它成为你们自定义的「空间」（等价于 Spaces.CreateSpace 做的事，只是对象已存在的空间它不让建）。
+ *      manifest 对账结果只用于展示，不再阻断注册：数字不一致时也能直接注册。
  *
  * 为什么空间注册放在这里而不是改 xwiki-platform：
  *   「是不是空间」的判定只有一条——顶层空间的 WebHome 上有没有 SpaceCode.SpaceClass 对象
@@ -33,7 +34,7 @@
  *   - 没有 cron、没有后台轮询、没有锁文件、不维护 ledger；
  *   - 页面加载不写任何数据；只有你在 Filter 页面点 Convert、或点本页的按钮才会写
  *     （「准备个人空间包」写的是包文件，「注册为空间」写的是 XWiki 数据，都是显式提交）；
- *   - 只有「现状与 manifest 完全一致」的包才允许注册，避免把没导完的空间标成已完成；
+ *   - manifest 只用于对账展示，不拦截注册：页面上会提示「与清单不一致」，但仍允许注册；
  *   - 不删数据：早期用旧脚本导进 ~user 空间的内容只在页面上提示，工具不动手清理。
  *
  * 注意：脚本宏的输出会被当成 wiki 语法再解析一次，所以生成的 HTML 必须整体包在 html 宏里。
@@ -85,6 +86,8 @@ final String EXPORT_DESCRIPTOR = 'exportDescriptor.properties'
  * 本工具的导出范围只有内容与附件（见 README「当前未覆盖的范围」），
  * 所以用户/组/权限/历史一律不开；不开就不会去猜、也不会写坏现有数据。
  * 其余选项（contentsEnabled / attachmentsEnabled / 名称校验 / Confluence 详情对象等）保持导入器默认值。
+ * 注意 archivedSpacesEnabled 只对「Confluence 里状态为 CURRENT 的空间」关着：
+ * 包里的空间若是 ARCHIVED，导入器会整包跳过，converterLink 会对这类包单独打开它。
  */
 final Map<String, String> IMPORT_OPTIONS = [
     historyEnabled          : 'false',
@@ -412,7 +415,79 @@ def packages = (root.listFiles() ?: new File[0])
     .findAll { it.isDirectory() && new File(it, ENTITIES_XML).isFile() }
     .sort { it.name }
 
-def stateOf = { String spaceKey ->
+/**
+ * 读包自己声明的空间身份：exportDescriptor.properties 的 spaceKey，以及 entities.xml 里 Space 对象的
+ * key / spaceStatus。Space 是 entities.xml 的第一个对象，读到它的 &lt;/object&gt; 就停，不会扫整个大文件。
+ *
+ * 这两处是「导入成功但一篇都没进来」的常见原因：
+ *   - descriptor 与 entities 的 key 不一致 → 导入器按 descriptor 过滤 Space（extraneousSpaces 默认关闭），
+ *     整个空间被静默丢；
+ *   - spaceStatus=ARCHIVED → 导入器默认 archivedSpacesEnabled=false，整包跳过，作业照样显示成功。
+ */
+def packageSpaceInfo = { File pkg ->
+    String descriptorKey = null
+    def descriptor = new File(pkg, EXPORT_DESCRIPTOR)
+    if (descriptor.isFile()) {
+        descriptor.eachLine('UTF-8') { String line ->
+            if (descriptorKey == null && line.startsWith('spaceKey=')) {
+                descriptorKey = line.substring('spaceKey='.length()).trim()
+            }
+        }
+    }
+
+    String entitiesKey = null
+    String spaceStatus = null
+    boolean inSpaceObject = false
+    def entities = new File(pkg, ENTITIES_XML)
+    if (entities.isFile()) {
+        entities.withReader('UTF-8') { reader ->
+            String line
+            // Space 是导出器写出的第一个对象；这里给个上限，万一包不完整也不会把整个大文件读穿
+            int budget = 20000
+            while (budget-- > 0 && (line = reader.readLine()) != null) {
+                if (!inSpaceObject) {
+                    if (line.contains('<object class="Space"')) {
+                        inSpaceObject = true
+                    }
+                    continue
+                }
+                if (line.contains('</object>')) {
+                    break
+                }
+                if (entitiesKey == null) {
+                    def keyMatcher = line =~ /<property name="key"><!\[CDATA\[(.*)\]\]><\/property>/
+                    if (keyMatcher.find()) {
+                        entitiesKey = keyMatcher.group(1)
+                    }
+                }
+                if (spaceStatus == null) {
+                    def statusMatcher = line =~ /<property name="spaceStatus"[^>]*>(.*)<\/property>/
+                    if (statusMatcher.find()) {
+                        spaceStatus = statusMatcher.group(1).trim()
+                    }
+                }
+            }
+        }
+    }
+    [descriptorKey: descriptorKey, entitiesKey: entitiesKey, spaceStatus: spaceStatus]
+}
+
+def packageInfoCache = [:]
+def packageInfoOf = { File pkg ->
+    def cached = packageInfoCache[pkg.absolutePath]
+    if (cached == null) {
+        cached = packageSpaceInfo(pkg)
+        packageInfoCache[pkg.absolutePath] = cached
+    }
+    cached
+}
+
+def isArchivedSpace = { File pkg ->
+    (packageInfoOf(pkg).spaceStatus ?: '').equalsIgnoreCase('ARCHIVED')
+}
+
+def stateOf = { File pkg ->
+    String spaceKey = pkg.name
     def expected = manifest[spaceKey]
     String target = targetSpaceOf(spaceKey)
     boolean personal = isPersonalPackage(spaceKey)
@@ -427,15 +502,29 @@ def stateOf = { String spaceKey ->
     // 只按 imported 判会永久「不一致」而卡住注册，所以全部内容口径仍然认。
     boolean matches = countsMatch(expected, imported) || countsMatch(expected, actual)
     [expected: expected, actual: actual, imported: imported, legacy: legacy, matches: matches,
+     info: packageInfoOf(pkg), archived: isArchivedSpace(pkg),
      registered: isRegisteredAsSpace(spaceKey), prepared: isPrepared(spaceKey)]
 }
 
 // ---- 6. 拼出预填好的 Filter Streams Converter 链接 ----
-def converterLink = { File pkg ->
+def converterLink = { File pkg, boolean merge = false ->
     def params = [input: 'confluence+xml', output: 'xwiki+instance']
     params['filter_input_properties_descriptor_source'] = "file:${pkg.absolutePath}"
-    Map<String, String> options =
-        isPersonalPackage(pkg.name) ? (IMPORT_OPTIONS + PERSONAL_IMPORT_OPTIONS) : IMPORT_OPTIONS
+    Map<String, String> options = new LinkedHashMap<String, String>(IMPORT_OPTIONS)
+    if (isPersonalPackage(pkg.name)) {
+        options.putAll(PERSONAL_IMPORT_OPTIONS)
+    }
+    // merge=true：显式用 overwriteProtectionMode=NONE 合并进已有空间。
+    // 默认的 NONCONFLUENCE 只要目标空间里有非 Confluence 文档（比如你在 XWiki 新建的页面）
+    // 就会把整包改名到 <空间>_，那是「重新导入 →」的行为。
+    if (merge) {
+        options['overwriteProtectionMode'] = 'NONE'
+    }
+    // 已归档的 Confluence 空间：导入器默认 archivedSpacesEnabled=false 会把整个空间静默跳过
+    //（作业仍显示成功、导入 0 篇）。这类包必须显式打开，否则页面上永远对不上。
+    if (isArchivedSpace(pkg)) {
+        options['archivedSpacesEnabled'] = 'true'
+    }
     options.each { key, value ->
         params["filter_input_properties_descriptor_${key}"] = value
     }
@@ -466,14 +555,10 @@ if (action == 'prepare' || action == 'register') {
             actionResults << [key: pkg.name] + result + (result.ok ? [link: converterLink(pkg)] : [:])
         }
     } else {
+        // 不再拿 manifest 对账结果当注册前置条件：少页/多页/附件数对不上也照注册，
+        // 差异只显示在状态列里，方便注册后再补导。
         targets.each { File pkg ->
-            def st = stateOf(pkg.name)
-            if (!st.matches) {
-                actionResults << [key: pkg.name, ok: false,
-                                  message: '现状与 manifest 不一致，先确认导入完成'.toString()]
-            } else {
-                actionResults << [key: pkg.name] + registerAsSpace(pkg.name)
-            }
+            actionResults << [key: pkg.name] + registerAsSpace(pkg.name)
         }
     }
 }
@@ -499,23 +584,34 @@ if (!actionResults.isEmpty()) {
     out.append("刷新查看结果 →</a></p>")
 }
 
-def rows = packages.collect { File pkg -> [pkg: pkg, st: stateOf(pkg.name)] }
-def pendingRegister = rows.findAll { it.st.matches && !it.st.registered }
+/** 这个包在目标空间里已经导入的内容量（页 + 博客 + 附件）。只用来决定是否给出「注册」入口。 */
+def importedCountOf = { String key, def st ->
+    def counted = isPersonalPackage(key) ? st.imported : st.actual
+    counted.pages + counted.blogPosts + counted.attachments
+}
+
+def rows = packages.collect { File pkg -> [pkg: pkg, st: stateOf(pkg)] }
+// 注册不再要求 manifest 对账通过，只要求「已经导进来东西」且「还没注册」
+def pendingRegister = rows.findAll { !it.st.registered && importedCountOf(it.pkg.name, it.st) > 0 }
 def pendingPrepare = rows.findAll { isPersonalPackage(it.pkg.name) && !it.st.prepared }
-int done = rows.count { it.st.matches && it.st.registered }
+int done = rows.count { it.st.registered }
 
 out.append("<p>迁移目录：<code>${esc(root.absolutePath)}</code>；共 <strong>${packages.size()}</strong> 个包。")
 out.append("「导入」会打开已经填好参数的 Filter Streams Converter，<strong>还需你在那里点一次 Convert</strong>；")
-out.append("导入完成、数字对上之后，再点「注册为空间」。以 <code>~</code> 开头的 Confluence 个人空间会落到 ")
+out.append("导入完成后即可点「注册为空间」——数字与 manifest 不一致也不会再拦截，只在状态列提示。以 <code>~</code> 开头的 Confluence 个人空间会落到 ")
 out.append("<code>&lt;用户名&gt;的个人空间</code>，第一次要先点「准备个人空间包」把包里的空间 key 改过来")
 out.append("（合并进已存在的个人空间时，导入器默认会改名回避，所以这几个包会额外带 ")
 out.append("<code>overwriteProtectionMode=NONE</code>）。</p>")
+out.append("<p>目标空间里已经有你在 XWiki 新建的页面时，导入器默认的覆盖保护会把整包改名到 ")
+out.append("<code>&lt;空间&gt;_</code>（不会合并）；想用新包合并进原空间就点「合并导入 →」——")
+out.append("它只覆盖包里有的页面（同名页在 XWiki 的修改与历史会被覆盖），")
+out.append("<strong>不会删除包里没有的页面</strong>，也不会删除 Confluence 里已经删掉、XWiki 里还在的页面。</p>")
 
 if (!pendingPrepare.isEmpty()) {
     out.append(actionForm('prepare', "一键准备全部个人空间包（${pendingPrepare.size()} 个）", null))
 }
 if (!pendingRegister.isEmpty()) {
-    out.append(actionForm('register', "一键注册全部已完成的空间（${pendingRegister.size()} 个）", null))
+    out.append(actionForm('register', "一键注册全部已导入的空间（${pendingRegister.size()} 个）", null))
 }
 
 out.append("<table class='ci-table'><tr>")
@@ -549,24 +645,61 @@ rows.each { row ->
             "旧脚本导入留下的孤儿，确认无用后请手工清理，工具不动手删</span>"
     }
 
+    // 包级别的两类「导入成功但 0 篇」原因，直接摆在状态列里
+    def info = row.st.info
+    boolean archived = row.st.archived
+    boolean infoMismatch = info.descriptorKey != null && info.entitiesKey != null
+        && info.descriptorKey != info.entitiesKey
+    boolean targetMismatch = !personal && info.descriptorKey != null && info.descriptorKey != key
+
+    String packageHint = ''
+    if (archived) {
+        packageHint += "<br/><span class='ci-warn'>Confluence 空间状态为 ARCHIVED：导入器默认 " +
+            "archivedSpacesEnabled=false 会整包跳过（作业仍显示成功），本页的导入链接已自动打开该开关</span>"
+    }
+    if (infoMismatch) {
+        packageHint += "<br/><span class='ci-warn'>包内空间标识不一致：exportDescriptor=" +
+            "<code>${esc(info.descriptorKey)}</code>，entities.xml=<code>${esc(info.entitiesKey)}</code>；" +
+            "导入器按 descriptor 过滤 Space，整包可能被静默跳过</span>"
+    }
+    if (targetMismatch) {
+        packageHint += "<br/><span class='ci-warn'>包声明的空间 key 是 <code>${esc(info.descriptorKey)}</code>，" +
+            "不是目录名 <code>${esc(key)}</code>：内容会落到前者，本页对账会对不上</span>"
+    }
+
+    boolean hasContent = (counted.pages + counted.blogPosts + counted.attachments) > 0
+    // 只要空间里已经有内容（不管注册没注册）就给重导入口：
+    //   重新导入 = 导入器默认的覆盖保护，空间里有非 Confluence 内容时会改名到 <空间>_；
+    //   合并导入 = overwriteProtectionMode=NONE，直接写进原空间（只覆盖包里有的页面）。
+    String reimportActions = hasContent
+        ? " <a class='button' href='${converterLink(row.pkg)}'>重新导入 →</a>" +
+          (personal ? '' : " <a class='button' href='${converterLink(row.pkg, true)}'>合并导入 →</a>")
+        : ''
+
     String status
     String actions
-    if (row.st.matches && row.st.registered) {
-        status = "<span class='ci-ok'>✓ 已导入并已注册${personal ? '个人' : ''}空间</span>"
-        actions = "—"
-    } else if (row.st.matches) {
-        status = "<span class='ci-warn'>已导入，待注册${personal ? '个人' : ''}空间</span>"
-        actions = actionForm('register', '注册为空间', key)
-    } else if (counted.pages == 0 && counted.blogPosts == 0 && counted.attachments == 0) {
-        status = "<span class='ci-todo'>${personal && !prepared ? '个人空间包未准备' : '未导入'}</span>"
+    if (row.st.registered) {
+        // 注册完成后不再以对账结果判定：不一致只留一个提示，不改变「已完成」状态
+        status = "<span class='ci-ok'>✓ 已注册${personal ? '个人' : ''}空间</span>"
+        if (!row.st.matches) {
+            status += "<br/><span class='ci-warn'>⚠ 内容与清单不一致（未补导）</span>"
+        }
+        actions = hasContent ? reimportActions.trim() : "—"
+    } else if (!hasContent) {
+        status = "<span class='ci-todo'>" +
+            "${personal && !prepared ? '个人空间包未准备' : (archived ? 'Confluence 已归档，未导入' : '未导入')}" +
+            "</span>"
         actions = personal && !prepared
             ? actionForm('prepare', '准备个人空间包', key)
             : "<a class='button' href='${converterLink(row.pkg)}'>导入 →</a>"
     } else {
-        status = "<span class='ci-warn'>⚠ 与清单不一致</span>"
+        // 关键改动：只要目标空间里已经有内容就允许注册，不再因为 manifest 对不上而卡住
+        status = "<span class='ci-warn'>已导入" +
+            (row.st.matches ? '' : '（⚠ 与清单不一致）') +
+            "，待注册${personal ? '个人' : ''}空间</span>"
         actions = personal && !prepared
             ? actionForm('prepare', '准备个人空间包', key)
-            : "<a class='button' href='${converterLink(row.pkg)}'>重新导入 →</a>"
+            : actionForm('register', '注册为空间', key) + (row.st.matches ? '' : reimportActions)
     }
 
     String expectedText = expected == null
@@ -584,15 +717,18 @@ rows.each { row ->
     out.append("<td>${expectedText}</td>")
     out.append("<td>${counted.pages} 页 / ${counted.blogPosts} 博客 / ${counted.attachments} 附件 / "
         + "${counted.bytes} 字节${otherHint}</td>")
-    out.append("<td>${status}${legacyHint}</td>")
+    out.append("<td>${status}${packageHint}${legacyHint}</td>")
     out.append("<td>${actions}</td>")
     out.append("</tr>")
 }
 out.append("</table>")
 
-out.append("<p>进度：<strong>${done}/${packages.size()}</strong> 个包已导入并注册为空间。")
-out.append("数字对不上时先看 Filter 页面的作业状态与 XWiki 日志，再决定是否重导")
-out.append("（导入器默认会清掉上次导入产生的页面，可重复执行）。</p>")
+out.append("<p>进度：<strong>${done}/${packages.size()}</strong> 个包已注册为空间。")
+out.append("数字对不上不会阻止注册；需要补导时先看 Filter 页面的作业状态与 XWiki 日志，")
+out.append("再从本页点「重新导入」（导入器默认会清掉上次导入产生的页面，可重复执行）。")
+out.append("如果某个空间作业显示成功、现状却一直是 0：先看状态列有没有 ARCHIVED / 空间标识不一致的提示；")
+out.append("没有的话，去 XWiki 日志里搜 <code>Failed to filter the page</code>——导入器对单页异常只记日志，")
+out.append("作业仍然算成功，整棵子树可能因此没进来。</p>")
 
 emit "{{html}}${out}{{/html}}"
 {{/groovy}}
