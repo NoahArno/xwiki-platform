@@ -65,7 +65,9 @@ while (true) {
                 return
             }
             def object = doc.getObject(CLASS_NAME)
-            if (object != null && object.getValue('code')) {
+            def existingCode = object == null ? null : object.getValue('code')
+            // 只有格式合法的短码才算“已有”，否则交给 getOrCreateCode 重新分配（修复历史脏数据）。
+            if (existingCode ==~ /[23456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz]{8}/) {
                 existing++
                 return
             }
