@@ -513,34 +513,63 @@ define('xwiki-realtime-loader', [
     const Netflux = await new Promise((resolve, reject) => {
       require(['netflux-client'], resolve, reject);
     });
-    // We pass a custom WebSocket factory to Netflux in order to avoid repeated connection attempts if the first one
-    // fails, which is often a sign that the HTTP proxy in front on XWiki is blocking the WebSocket requests or is badly
-    // forwarding them. We want to reconnect only if the first connection attempt succeeds (e.g. if we lose the
-    // connection while editing in realtime). The problem is that the Netflux client never stops trying to connect and
-    // we want to fallback to editing alone if the WebSocket connection is not available from the start.
-    let failed = false;
-    const network = await Netflux.connect(realtimeConfig.webSocketURL, (url) => {
-      const webSocket = new WebSocket(url);
-      const maybeDisconnect = () => {
-        if (!allRt.wChan) {
-          // The WebSocket connection was closed before we could join the All Users channel, which is a sign that the
-          // server-side is lacking proper support for WebSockets.
-          failed = true;
-          // HACK: Make Netflux client think we have connected successfully and received the identity in order to
-          // resolve the network promise. There's no other way to force settling the promise unfortunately.
-          webSocket._onident();
-        }
-      };
-      webSocket.addEventListener('error', maybeDisconnect);
-      webSocket.addEventListener('close', maybeDisconnect);
-      return webSocket;
-    });
-    if (failed) {
-      network.disconnect();
-      throw new Error("Failed to connect to the Netflux WebSocket. Make sure the servlet container has WebSocket " +
-        "support enabled and, if you're using an HTTP proxy, that it properly forwards WebSocket requests.");
+    // We pass a custom WebSocket factory to Netflux in order to control the connection attempts: the Netflux client
+    // never stops trying to connect, while we want to fall back to editing alone if the WebSocket connection is not
+    // available at all.
+    //
+    // We retry the connection a number of times because the failure can be intermittent. Some HTTP proxies and some
+    // endpoint security agents (e.g. DLP solutions that inspect the HTTP traffic of the browser process) mishandle the
+    // "101 Switching Protocols" response: they drop the response head and forward only the WebSocket frames that
+    // follow it, which makes the WebSocket handshake fail. Each attempt opens a new connection, so the next one
+    // usually succeeds.
+    const maxAttempts = 20;
+
+    const connectOnce = async () => {
+      let failed = false;
+      const network = await Netflux.connect(realtimeConfig.webSocketURL, (url) => {
+        const webSocket = new WebSocket(url);
+        const maybeDisconnect = () => {
+          if (!allRt.wChan) {
+            // The WebSocket connection was closed before we could join the All Users channel, which is a sign that
+            // the server-side is lacking proper support for WebSockets, or that an intermediary is not properly
+            // forwarding the WebSocket handshake response.
+            failed = true;
+            // HACK: Make Netflux client think we have connected successfully and received the identity in order to
+            // resolve the network promise. There's no other way to force settling the promise unfortunately.
+            webSocket._onident();
+          }
+        };
+        webSocket.addEventListener('error', maybeDisconnect);
+        webSocket.addEventListener('close', maybeDisconnect);
+        return webSocket;
+      });
+      if (failed) {
+        network.disconnect();
+        return null;
+      }
+      return network;
+    };
+
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      let network = null;
+      try {
+        network = await connectOnce();
+      } catch (e) {
+        // The network promise is rejected only when the server doesn't send the IDENT message in time (see the
+        // REQUEST_TIMEOUT constant from netflux-client).
+        console.debug(`[realtime] Netflux connection attempt ${attempt}/${maxAttempts} was rejected.`, e);
+      }
+      if (network) {
+        return network;
+      }
+      if (attempt < maxAttempts) {
+        console.warn(`[realtime] Failed to connect to the Netflux WebSocket (attempt ${attempt}/${maxAttempts}), ` +
+          'retrying...');
+      }
     }
-    return network;
+
+    throw new Error("Failed to connect to the Netflux WebSocket. Make sure the servlet container has WebSocket " +
+      "support enabled and, if you're using an HTTP proxy, that it properly forwards WebSocket requests.");
   },
 
   connectToNetfluxWebSocket = async function() {
