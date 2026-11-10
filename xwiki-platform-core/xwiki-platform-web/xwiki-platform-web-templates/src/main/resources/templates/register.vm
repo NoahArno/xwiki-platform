@@ -17,6 +17,22 @@
 ## Software Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA
 ## 02110-1301 USA, or see the FSF site: http://www.fsf.org.
 ## ---------------------------------------------------------------------------
+#if ("$!xwiki.getXWiki().Param('xwiki.authentication.oa.homepage')" != '')
+###
+### OA/知悉 单点登录模式：用户统一由 OA 同步，注册页不再提供手动注册表单。
+### 开关是 xwiki.cfg 的 xwiki.authentication.oa.homepage（未配置时下面的原生注册表单依然可用）。
+### 注意：管理界面的「添加用户」走的是 XWiki.XWikiPreferences?xpage=registerinline，不受这里影响。
+###
+#template("startpage.vm")
+<div class="main layoutsubsection">
+<main id="mainContentArea">
+#xwikimessageboxstart($services.localization.render('core.register.title') '')
+<p>用户通过OA同步，禁止手动添加用户</p>
+#xwikimessageboxend()
+</main>## mainContentArea
+</div>## main
+#template("endpage.vm")
+#else
 #template("startpage.vm")
 <div class="main layoutsubsection">
 ## Set as an HTML main for better DOM tree semantics to facilitate navigation with assistive technologies.
@@ -25,3 +41,4 @@
 </main>## mainContentArea
 </div>## main
 #template("endpage.vm")
+#end

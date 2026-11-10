@@ -29,6 +29,20 @@
     #set($qs = "xredirect=$escapetool.url($doc.getURL('view'))&${qs}")
   #end
   $response.sendRedirect($xwiki.getURL('XWiki.XWikiLogin', 'login', $qs))
+#elseif ("$!xwiki.getXWiki().Param('xwiki.authentication.oa.homepage')" != '')
+###
+### OA/知悉 单点登录模式：本 wiki 只允许通过统一认证登录，登录页不再提供本地账号密码表单。
+### 开关是 xwiki.cfg 的 xwiki.authentication.oa.homepage（未配置时下面的原生登录表单依然可用）。
+###
+#template("startpage.vm")
+<div class="main layoutsubsection">
+<main id="mainContentArea">
+#xwikimessageboxstart($services.localization.render('login') '')
+<p>请通过OA/知悉单点登录访问</p>
+#xwikimessageboxend()
+</main>
+</div>
+#template("endpage.vm")
 #else
 ###
 ### Login page

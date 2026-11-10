@@ -1,0 +1,28 @@
+#if ($xcontext.user != 'XWiki.XWikiGuest')
+  ## 已登录用户：保持 XWiki 原生行为（回到之前请求的页面或首页）
+  #if ($request.xredirect)
+    $response.sendRedirect($request.xredirect)
+  #else
+    $response.sendRedirect($xwiki.getURL($services.model.resolveDocument('', 'default', $doc.documentReference.extractReference('WIKI'))))
+  #end
+#elseif ($doc.fullName != 'XWiki.XWikiLogin')
+  ## 其它页面触发的 login 动作：仍然跳到登录页
+  #set ($qs = "$!{request.queryString}")
+  #if (!$request.getParameter('xredirect'))
+    #set ($qs = "xredirect=$escapetool.url($doc.getURL('view'))&${qs}")
+  #end
+  $response.sendRedirect($xwiki.getURL('XWiki.XWikiLogin', 'login', $qs))
+#else
+###
+### 登录页：本环境只允许通过 OA/知悉 单点登录进入，不再展示本地账号密码表单
+###
+#template("startpage.vm")
+<div class="main layoutsubsection">
+<main id="mainContentArea">
+#xwikimessageboxstart($services.localization.render('login') '')
+<p>请通过OA/知悉单点登录访问</p>
+#xwikimessageboxend()
+</main>
+</div>
+#template("endpage.vm")
+#end

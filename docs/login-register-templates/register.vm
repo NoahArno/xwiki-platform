@@ -1,0 +1,12 @@
+###
+### 注册页：用户统一由 OA 同步，禁止手动注册
+###
+#template("startpage.vm")
+<div class="main layoutsubsection">
+<main id="mainContentArea">
+#xwikimessageboxstart($services.localization.render('core.register.title') '')
+<p>用户通过OA同步，禁止手动添加用户</p>
+#xwikimessageboxend()
+</main>
+</div>
+#template("endpage.vm")
