@@ -241,8 +241,54 @@ require(['jquery'], function ($) {
 | `xwiki-platform-core/xwiki-platform-ckeditor/xwiki-platform-ckeditor-plugins/src/main/webjar/xwiki-save/plugin.js` | 新增 Ctrl+S / Ctrl+Shift+S 键位，`addEditFormShortcutKey` 支持多个键位 |
 | `docs/20261109update/编辑器Ctrl+S保存.md` | 本文档（源码方案 + 管理界面高级配置方案） |
 
-构建产物（未自动部署到本地 Tomcat）：
+构建产物：
 
 ```
 xwiki-platform-core/xwiki-platform-ckeditor/xwiki-platform-ckeditor-plugins/target/xwiki-platform-ckeditor-plugins-18.1.0.jar
 ```
+
+---
+
+## 8. 本地部署与验证记录（2026-11-10）
+
+本地实例：`apache-tomcat-11.0.22`，JDK 25（corretto-25.0.3），`CATALINA_BASE` 与安装目录相同。
+
+执行步骤：
+
+1. 备份原 JAR 到 `xwiki-platform/.tmp/backup/xwiki-platform-ckeditor-plugins-18.1.0.jar`；
+2. 用新构建的 JAR 覆盖 `webapps/xwiki/WEB-INF/lib/xwiki-platform-ckeditor-plugins-18.1.0.jar`；
+3. `shutdown.sh` → 等 8005 端口释放 → `startup.sh`。
+
+验证结果：
+
+| 检查项 | 结果 |
+|---|---|
+| 部署前后 JAR 的 SHA-256 | 与 `target/` 下构建产物一致（`1c3cf25b…c60a`） |
+| 启动后 `GET /xwiki/bin/view/Main/` | `200`，启动约 16 秒 |
+| 内嵌 Solr | `Started embedded Solr server`，索引正常同步 |
+| `/xwiki/bin/edit/Main/WebHome` | `302`（未登录跳登录页，属正常） |
+| 线上 `webjar.bundle.min.js` | 含 `CKEDITOR.CTRL+83` 与 `CKEDITOR.CTRL+CKEDITOR.SHIFT+83` |
+| 线上 bundle 中 `xwiki-save` 片段 | `addEditFormShortcutKey(m,"save",[CKEDITOR.ALT+83,CKEDITOR.CTRL+83])`，保存按钮选择器仍为 `input[name=action_save]`（`editActionButton` 生成 `name="action_${action}"`，与宏一致） |
+
+线上 bundle URL（本地）：
+
+```
+http://localhost:8080/xwiki/webjars/wiki%3Axwiki/xwiki-platform-ckeditor-plugins/18.1.0/webjar.bundle.min.js
+```
+
+可以直接用它做部署后的回归检查：
+
+```bash
+curl -s http://localhost:8080/xwiki/webjars/wiki%3Axwiki/xwiki-platform-ckeditor-plugins/18.1.0/webjar.bundle.min.js \
+  | grep -o 'CKEDITOR.CTRL+CKEDITOR.SHIFT+83\|CKEDITOR.CTRL+83' | sort | uniq -c
+```
+
+踩坑记录（重启时）：
+
+- `shutdown.sh` 返回后端口不一定立刻释放（本例中旧进程还在停 Solr/关闭 webapp），如果马上 `startup.sh`，新进程会报
+  `初始化组件[Connector["http-nio-8080"]]失败`，然后 Tomcat 仍然打印「服务器启动」，但实际上没有监听 8080。
+  **务必等 8005/8080 都关掉再启动**，否则会出现两个 JVM 并存、新实例没有 HTTP 连接器的假成功。
+- 两个实例同时启动时，后启动的会因为共享 `data/store/solr` 锁而报 Solr 初始化失败——这也是上面端口竞争的后遗症，清理掉多余进程后重启即恢复正常。
+- 日志里的 `Invalid extension [...ckeditor-plugins/18.1.0] (already exists as a core extension)` 是增量替换核心 JAR 的既有告警（9 月起每次启动都有），与本次改动无关；整包 WAR 部署不会出现。
+
+浏览器端最终确认（需要登录，人工执行一次即可）：打开任意页面 → 编辑 → 改内容 → `Ctrl+S` 应保存并回到查看模式，同时不弹浏览器「保存网页」；`Ctrl+Shift+S` 保存并继续；`Alt+S` 仍然可用。
