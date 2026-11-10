@@ -30,9 +30,9 @@
   <parent>Main.WebHome</parent>
   <author>xwiki:XWiki.Admin</author>
   <contentAuthor>xwiki:XWiki.Admin</contentAuthor>
-  <version>1.1</version>
+  <version>2.1</version>
   <title>Space Directory</title>
-  <comment/>
+  <comment>空间目录：默认只展示公共空间，增加个人空间切换</comment>
   <minorEdit>false</minorEdit>
   <syntaxId>xwiki/2.1</syntaxId>
   <hidden>true</hidden>
@@ -43,10 +43,25 @@
 = ${title} =
 
 {{info}}
-$services.localization.render('spaces.directory.createNew') [[$services.localization.render('spaces.create.title')>>Spaces.CreateSpace]]
+$services.localization.render('spaces.directory.createNew') [[$services.localization.render('spaces.create.title')&gt;&gt;Spaces.CreateSpace]]
 {{/info}}
 
+## ---------------------------------------------------------------------------
+## 列表范围：public（默认，含没有 type 的老空间）/ personal / all。
+## 只接受白名单值，其它一律回落到 public。
+## ---------------------------------------------------------------------------
+#set ($allowedScopes = ['public', 'personal', 'all'])
+#set ($scope = "$!request.scope")
+#if (!$allowedScopes.contains($scope))
+  #set ($scope = 'public')
+#end
+
 {{html clean="false"}}
+&lt;ul class="nav nav-tabs"&gt;
+  &lt;li#if ($scope == 'public') class="active"#end&gt;&lt;a href="$doc.getURL('view', 'scope=public')"&gt;公共空间&lt;/a&gt;&lt;/li&gt;
+  &lt;li#if ($scope == 'personal') class="active"#end&gt;&lt;a href="$doc.getURL('view', 'scope=personal')"&gt;个人空间&lt;/a&gt;&lt;/li&gt;
+  &lt;li#if ($scope == 'all') class="active"#end&gt;&lt;a href="$doc.getURL('view', 'scope=all')"&gt;全部&lt;/a&gt;&lt;/li&gt;
+&lt;/ul&gt;
 #set ($columns = ['spaceName', 'spaceKey', 'spaceType', 'spaceOwner'])
 #set ($columnsProperties = {
   'spaceName': {'type': 'text', 'html': true, 'sortable': true, 'filterable': true,
@@ -55,9 +70,11 @@ $services.localization.render('spaces.directory.createNew') [[$services.localiza
     'displayName': $services.localization.render('spaces.directory.col.key')},
   'spaceType': {'type': 'text', 'html': false, 'sortable': true, 'filterable': true,
     'displayName': $services.localization.render('spaces.directory.col.type')},
-  'spaceOwner': {'type': 'text', 'html': true, 'sortable': true, 'filterable': true,
+  'spaceOwner': {'type': 'text', 'html': true, 'sortable': false, 'filterable': false,
     'displayName': $services.localization.render('spaces.directory.col.owner')}
 })
+## 所有者列不做排序/筛选：owner 属性基本只有个人空间才有，做成可排序会把没有
+## owner 的空间整体排到末尾；做成可筛选则只能匹配极少数行。展示就够了。
 #set ($options = {
   'resultPage': 'Spaces.SpaceDirectoryLivetableResults',
   'translationPrefix': 'spaces.livetable.',
@@ -66,8 +83,10 @@ $services.localization.render('spaces.directory.createNew') [[$services.localiza
   'maxPages': 10,
   'selectedColumn': 'spaceName',
   'defaultOrder': 'asc',
-  'outputOnlyHtml': true
+  'outputOnlyHtml': true,
+  'extraParams': "scope=$scope"
 })
+## extraParams 会把当前范围透传给结果页，翻页/排序/筛选时都不会丢。
 #livetable('spacedirectory' $columns $columnsProperties $options)
 {{/html}}
 {{/velocity}}</content>

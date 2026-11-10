@@ -30,9 +30,9 @@
   <parent>Spaces.WebHome</parent>
   <author>xwiki:XWiki.Admin</author>
   <contentAuthor>xwiki:XWiki.Admin</contentAuthor>
-  <version>1.1</version>
+  <version>2.1</version>
   <title>SpaceDirectoryLivetableResults</title>
-  <comment/>
+  <comment>空间目录性能优化：去掉每空间一次文档加载的 N+1，SQL 固定 2 条；按 scope 过滤；修复排序</comment>
   <minorEdit>false</minorEdit>
   <syntaxId>xwiki/2.1</syntaxId>
   <hidden>true</hidden>
@@ -40,59 +40,107 @@
 
 {{velocity wiki="false"}}
 #if ($xcontext.action == 'get' &amp;&amp; "$!request.outputSyntax" == 'plain')
-  #set ($allSpaces = $services.query.xwql("select distinct doc.space from Document doc, doc.object(SpaceCode.SpaceClass) as obj where doc.name = 'WebHome' order by doc.space asc").execute())
-  #set ($filteredSpaces = [])
+  ## ===========================================================================
+  ## 空间目录数据源（性能优化版）
+  ##
+  ## 旧实现的瓶颈：对每个空间执行 $xwiki.getDocument() + getObject() +
+  ## getUserName()，也就是 N+1 次文档加载（每个空间 3~6 条 SQL + 一次权限计算）。
+  ## 几百个空间就是几千条 SQL，还会把默认容量 500 的文档缓存整体冲掉。
+  ##
+  ## 现在的做法（SQL 条数与空间总数无关）：
+  ##   查询 1：按排序列排序，取（空间 key、显示名、类型）
+  ##   查询 2：只取空间 key，不做任何属性 join —— 兜底，防止缺 name/type 的
+  ##           老空间被 inner join 悄悄丢掉（XWQL 的属性条件一定是 inner join）
+  ##   然后：内存里做范围/文本筛选和分页，只对当前页 ≤10 行加载文档
+  ##         （顺带完成 view 权限判断和所有者显示名解析）
+  ## ===========================================================================
+  #set ($scope = "$!request.scope")
+  #if ($scope != 'public' &amp;&amp; $scope != 'personal' &amp;&amp; $scope != 'all')
+    #set ($scope = 'public')
+  #end
+
+  ## 排序列白名单：$request.sort 绝不直接拼进查询
+  #set ($sortPaths = {'spaceName': 'obj.name', 'spaceKey': 'doc.space',
+    'spaceType': 'obj.type'})
+  #set ($sortColumn = "$!request.sort")
+  #set ($orderBy = $sortPaths.get($sortColumn))
+  #if (!$orderBy)
+    #set ($orderBy = 'obj.name')
+  #end
+  #set ($sortDirection = "$!request.dir")
+  #if ($sortDirection != 'desc')
+    #set ($sortDirection = 'asc')
+  #end
+
+  #set ($orderedStatement = "select doc.space, obj.name, obj.type from Document doc, "
+    + "doc.object(SpaceCode.SpaceClass) as obj where doc.name = 'WebHome' "
+    + "order by ${orderBy} ${sortDirection}")
+  #set ($orderedRows = $services.query.xwql($orderedStatement).setLimit(10000).execute())
+
+  #set ($allStatement = "select doc.space from Document doc, "
+    + "doc.object(SpaceCode.SpaceClass) as obj where doc.name = 'WebHome'")
+  #set ($allSpaceKeys = $services.query.xwql($allStatement).setLimit(10000).execute())
+
+  ## 按查询 1 的顺序整理出 key 列表 + 元数据；缺 name/type 的老空间追加在最后
+  #set ($meta = {})
+  #set ($spaceKeys = [])
+  #set ($seenKeys = {})
+  #foreach ($row in $orderedRows)
+    #set ($key = "$!row[0]")
+    #if ($key != '')
+      #if (!$seenKeys.containsKey($key))
+        #set ($discard = $seenKeys.put($key, true))
+        #set ($discard = $spaceKeys.add($key))
+        #set ($displayName = "$!row[1]")
+        #if ($displayName == '')
+          #set ($displayName = $key)
+        #end
+        #set ($discard = $meta.put($key, {'name': $displayName, 'type': "$!row[2]"}))
+      #end
+    #end
+  #end
+  #foreach ($rawKey in $allSpaceKeys)
+    #set ($key = "$!rawKey")
+    #if ($key != '' &amp;&amp; !$seenKeys.containsKey($key))
+      #set ($discard = $seenKeys.put($key, true))
+      #set ($discard = $spaceKeys.add($key))
+      #set ($discard = $meta.put($key, {'name': $key, 'type': ''}))
+    #end
+  #end
+
   #set ($nameFilter = $stringtool.lowerCase("$!request.spaceName"))
   #set ($keyFilter = $stringtool.lowerCase("$!request.spaceKey"))
   #set ($typeFilter = $stringtool.lowerCase("$!request.spaceType"))
-  #set ($ownerFilter = $stringtool.lowerCase("$!request.spaceOwner"))
 
-  #foreach ($rawSpaceName in $allSpaces)
-    #set ($spaceKey = "$!rawSpaceName")
-    #if ($spaceKey.endsWith('.WebHome'))
-      #set ($spaceKey = $spaceKey.substring(0, $mathtool.sub($spaceKey.length(), 8)))
+  #set ($spaces = [])
+  #foreach ($key in $spaceKeys)
+    #set ($spaceMeta = $meta.get($key))
+    #set ($spaceType = "$!spaceMeta.type")
+    #set ($matches = true)
+    ## 没有 type 的老空间按“公共”处理，否则它们会在默认视图里凭空消失
+    #if ($scope == 'public' &amp;&amp; $spaceType == 'personal')
+      #set ($matches = false)
+    #elseif ($scope == 'personal' &amp;&amp; $spaceType != 'personal')
+      #set ($matches = false)
     #end
-    #set ($spaceHomePage = "${spaceKey}.WebHome")
-    #set ($spaceDoc = $xwiki.getDocument($spaceHomePage))
-    #set ($spaceObj = $spaceDoc.getObject('SpaceCode.SpaceClass'))
-    #if ($spaceObj)
-      #set ($spaceDisplayName = "$!spaceObj.getProperty('name').value")
-      #if ("$!spaceDisplayName" == '')
-        #set ($spaceDisplayName = $spaceKey)
-      #end
-      #set ($spaceType = "$!spaceObj.getProperty('type').value")
-      #set ($spaceOwner = "$!spaceObj.getProperty('owner').value")
-      #set ($spaceOwnerLabel = $spaceOwner)
-      #if ("$!spaceOwner" != '')
-        #set ($spaceOwnerLabel = $xwiki.getUserName($spaceOwner, false))
-      #end
-
-      #set ($matches = true)
-      #if ($matches &amp;&amp; $keyFilter != '' &amp;&amp; !$stringtool.lowerCase($spaceKey).contains($keyFilter))
+    #if ($matches &amp;&amp; $keyFilter != '' &amp;&amp; !$stringtool.lowerCase($key).contains($keyFilter))
+      #set ($matches = false)
+    #end
+    #if ($matches &amp;&amp; $nameFilter != '')
+      #set ($nameForFilter = "$!spaceMeta.name")
+      #if (!$stringtool.lowerCase($nameForFilter).contains($nameFilter))
         #set ($matches = false)
       #end
-      #if ($matches &amp;&amp; $nameFilter != '' &amp;&amp; !$stringtool.lowerCase($spaceDisplayName).contains($nameFilter))
-        #set ($matches = false)
-      #end
-      #if ($matches &amp;&amp; $typeFilter != '' &amp;&amp; !$stringtool.lowerCase($spaceType).contains($typeFilter))
-        #set ($matches = false)
-      #end
-      #if ($matches &amp;&amp; $ownerFilter != '' &amp;&amp;
-          !$stringtool.lowerCase($spaceOwner).contains($ownerFilter) &amp;&amp;
-          !$stringtool.lowerCase("$!spaceOwnerLabel").contains($ownerFilter))
-        #set ($matches = false)
-      #end
-
-      #if ($matches)
-        #set ($discard = $filteredSpaces.add({
-          'spaceKey': $spaceKey,
-          'spaceName': $spaceDisplayName,
-          'spaceType': $spaceType,
-          'spaceOwner': $spaceOwner,
-          'spaceOwnerLabel': $spaceOwnerLabel,
-          'spaceHomePage': $spaceHomePage
-        }))
-      #end
+    #end
+    #if ($matches &amp;&amp; $typeFilter != '' &amp;&amp; !$stringtool.lowerCase($spaceType).contains($typeFilter))
+      #set ($matches = false)
+    #end
+    #if ($matches)
+      #set ($discard = $spaces.add({
+        'spaceKey': $key,
+        'spaceName': "$!spaceMeta.name",
+        'spaceType': $spaceType
+      }))
     #end
   #end
 
@@ -113,39 +161,67 @@
   #end
 
   #set ($startIndex = $mathtool.sub($offset, 1))
-  #set ($totalRows = $filteredSpaces.size())
+  #set ($totalRows = $spaces.size())
   #set ($pagedSpaces = [])
   #if ($startIndex &lt; $totalRows)
     #set ($toIndex = $mathtool.min($mathtool.add($startIndex, $limit), $totalRows))
-    #set ($pagedSpaces = $filteredSpaces.subList($startIndex, $toIndex))
+    #set ($pagedSpaces = $spaces.subList($startIndex, $toIndex))
   #end
 
   #set ($rows = [])
   #foreach ($space in $pagedSpaces)
-    #set ($spaceHomeUrl = $xwiki.getURL($space.spaceHomePage))
-    #set ($spaceNameCell = '&lt;a href="' + $spaceHomeUrl + '"&gt;' + $escapetool.xml($space.spaceName) + '&lt;/a&gt;')
-    ## Owner link: normalize user reference to XWiki.UserName format.
-    #set ($spaceOwnerCell = $escapetool.xml("$!space.spaceOwnerLabel"))
-    #if ("$!space.spaceOwner" != '')
-      #set ($ownerRef = $space.spaceOwner)
-      ## If owner doesn't contain '.' (like "Admin"), convert to "XWiki.Admin".
-      ## If owner is already "XWiki.Admin" or "xwiki:XWiki.Admin", use as-is.
-      #if (!$ownerRef.contains('.'))
-        #set ($ownerRef = "XWiki.${ownerRef}")
+    ## 只对当前页（≤10 行）加载文档：$xwiki.getDocument() 在无权 view 时返回 null，
+    ## 所以这一句同时完成了“拿 URL / 拿 owner / 判权限”三件事。
+    #set ($spaceHomeFullName = "${space.spaceKey}.WebHome")
+    #set ($spaceHomeDoc = $xwiki.getDocument($spaceHomeFullName))
+    #if ($spaceHomeDoc)
+      #set ($spaceHomeUrl = $spaceHomeDoc.getURL())
+      #set ($spaceNameCell = '&lt;a href="' + $spaceHomeUrl + '"&gt;' + $escapetool.xml($space.spaceName) + '&lt;/a&gt;')
+
+      #set ($spaceTypeValue = $space.spaceType)
+      #set ($spaceTypeLabel = '')
+      #if ("$!spaceTypeValue" != '')
+        #set ($spaceTypeKey = "spaces.type.$!spaceTypeValue")
+        #set ($spaceTypeLabel = $services.localization.render($spaceTypeKey))
+        #set ($spaceTypeLabelText = "$!spaceTypeLabel")
+        #if ($spaceTypeLabelText.startsWith('spaces.type.'))
+          #set ($spaceTypeLabel = $spaceTypeValue)
+        #end
       #end
-      #set ($spaceOwnerUrl = $xwiki.getURL($ownerRef))
-      #set ($spaceOwnerCell = '&lt;a href="' + $spaceOwnerUrl + '"&gt;' + $escapetool.xml($space.spaceOwnerLabel) + '&lt;/a&gt;')
+
+      #set ($spaceOwnerCell = '')
+      #set ($spaceOwnerValue = '')
+      #set ($spaceObj = $spaceHomeDoc.getObject('SpaceCode.SpaceClass'))
+      #if ($spaceObj)
+        #set ($ownerProperty = $spaceObj.getProperty('owner'))
+        #if ($ownerProperty)
+          #set ($ownerRef = "$!ownerProperty.value")
+          #if ($ownerRef != '')
+            #if (!$ownerRef.contains('.'))
+              #set ($ownerRef = "XWiki.${ownerRef}")
+            #end
+            #set ($ownerLabel = $xwiki.getUserName($ownerRef, false))
+            #if ("$!ownerLabel" == '')
+              #set ($ownerLabel = $ownerRef)
+            #end
+            #set ($spaceOwnerValue = "$!ownerLabel")
+            #set ($spaceOwnerUrl = $xwiki.getURL($ownerRef))
+            #set ($spaceOwnerCell = '&lt;a href="' + $spaceOwnerUrl + '"&gt;' + $escapetool.xml($ownerLabel) + '&lt;/a&gt;')
+          #end
+        #end
+      #end
+
+      #set ($discard = $rows.add({
+        'spaceName': $spaceNameCell,
+        'spaceName_value': $space.spaceName,
+        'spaceKey': $space.spaceKey,
+        'spaceKey_value': $space.spaceKey,
+        'spaceType': $spaceTypeLabel,
+        'spaceType_value': $space.spaceType,
+        'spaceOwner': $spaceOwnerCell,
+        'spaceOwner_value': $spaceOwnerValue
+      }))
     #end
-    #set ($discard = $rows.add({
-      'spaceName': $spaceNameCell,
-      'spaceName_value': $space.spaceName,
-      'spaceKey': $space.spaceKey,
-      'spaceKey_value': $space.spaceKey,
-      'spaceType': $services.localization.render("spaces.type.$!space.spaceType"),
-      'spaceType_value': $space.spaceType,
-      'spaceOwner': $spaceOwnerCell,
-      'spaceOwner_value': $space.spaceOwnerLabel
-    }))
   #end
 
   #set ($reqNo = 1)
