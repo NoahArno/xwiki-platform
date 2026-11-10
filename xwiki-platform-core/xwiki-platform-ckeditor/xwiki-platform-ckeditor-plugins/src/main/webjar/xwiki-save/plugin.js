@@ -38,11 +38,19 @@
         editor.config.startupMode = 'source';
       }
 
-      // Keyboard shortcuts for the edit form.
+      // Keyboard shortcuts for the edit form. The Alt based shortcuts are kept for backward compatibility while the
+      // standard Ctrl+S / Ctrl+Shift+S shortcuts are added because this is what users expect when editing a document
+      // (Ctrl is mapped to the Cmd key on macOS by CKEditor, so Cmd+S works as well).
       this.addEditFormShortcutKey(editor, 'cancel', CKEDITOR.ALT + 67 /*C*/);
       this.addEditFormShortcutKey(editor, 'preview', CKEDITOR.ALT + 80 /*P*/);
-      this.addEditFormShortcutKey(editor, 'saveAndContinue', CKEDITOR.ALT + CKEDITOR.SHIFT + 83 /*S*/);
-      this.addEditFormShortcutKey(editor, 'save', CKEDITOR.ALT + 83 /*S*/);
+      this.addEditFormShortcutKey(editor, 'saveAndContinue', [
+        CKEDITOR.ALT + CKEDITOR.SHIFT + 83 /*S*/,
+        CKEDITOR.CTRL + CKEDITOR.SHIFT + 83 /*S*/
+      ]);
+      this.addEditFormShortcutKey(editor, 'save', [
+        CKEDITOR.ALT + 83 /*S*/,
+        CKEDITOR.CTRL + 83 /*S*/
+      ]);
     },
 
     onLoad: function() {
@@ -169,7 +177,14 @@
       return false;
     },
 
-    addEditFormShortcutKey: function(editor, action, shortcut) {
+    /**
+     * Register a command that triggers the given edit form action and bind it to one or more keyboard shortcuts.
+     *
+     * @param editor the CKEditor instance
+     * @param action the edit form action (e.g. 'save', 'saveAndContinue')
+     * @param shortcuts a keyboard shortcut or an array of keyboard shortcuts
+     */
+    addEditFormShortcutKey: function(editor, action, shortcuts) {
       var commandName = 'xwiki-' + action;
       editor.addCommand(commandName, {
         canUndo: false,
@@ -185,7 +200,9 @@
           wysiwyg: 1
         }
       });
-      editor.setKeystroke(shortcut, commandName);
+      [].concat(shortcuts).forEach(function(shortcut) {
+        editor.setKeystroke(shortcut, commandName);
+      });
     }
   });
 
