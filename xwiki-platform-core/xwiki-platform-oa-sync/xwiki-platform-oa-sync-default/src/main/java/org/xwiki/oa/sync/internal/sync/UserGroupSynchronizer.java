@@ -83,13 +83,16 @@ public class UserGroupSynchronizer
         }
         String userFullName = userDoc.getFullName();
 
-        // 2. Set active/disabled only when the state differs
+        // 2. Display name: overwrite when the source provides one, keep the current one when it is blank.
+        UserNameUpdater.updateIfNeeded(userRef, record.getFullName(), context);
+
+        // 3. Set active/disabled only when the state differs
         XWikiUser xwikiUser = new XWikiUser(userRef);
         if (xwikiUser.isDisabled(context) == record.isActive()) {
             xwikiUser.setDisabled(!record.isActive(), context);
         }
 
-        // 3. Org group membership
+        // 4. Org group membership
         String orgCode = record.getOrgCode();
         String orgName = record.getOrgName();
         if (orgCode == null || orgCode.isBlank()) {

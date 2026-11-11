@@ -88,11 +88,11 @@ class OutsourcingExcelImportServiceTest
     void countsCreatedExistedAndJoinedMembers() throws Exception
     {
         parseReturns("T001", "T002", "T003");
-        when(this.synchronizer.ensureUser(eq("T001"), any()))
+        when(this.synchronizer.ensureUser(eq("T001"), any(), any()))
             .thenReturn(new DoapUserSynchronizer.EnsuredUser("XWiki.T001", true));
-        when(this.synchronizer.ensureUser(eq("T002"), any()))
+        when(this.synchronizer.ensureUser(eq("T002"), any(), any()))
             .thenReturn(new DoapUserSynchronizer.EnsuredUser("XWiki.T002", false));
-        when(this.synchronizer.ensureUser(eq("T003"), any()))
+        when(this.synchronizer.ensureUser(eq("T003"), any(), any()))
             .thenReturn(new DoapUserSynchronizer.EnsuredUser("XWiki.T003", true));
         when(this.synchronizer.addMembersToOutsourcingGroup(anyCollection(), any())).thenReturn(2);
 
@@ -111,9 +111,9 @@ class OutsourcingExcelImportServiceTest
     void isolatesAFailingUserAndStillProcessesTheRest() throws Exception
     {
         parseReturns("T001", "T002");
-        when(this.synchronizer.ensureUser(eq("T001"), any()))
+        when(this.synchronizer.ensureUser(eq("T001"), any(), any()))
             .thenReturn(new DoapUserSynchronizer.EnsuredUser("XWiki.T001", true));
-        when(this.synchronizer.ensureUser(eq("T002"), any()))
+        when(this.synchronizer.ensureUser(eq("T002"), any(), any()))
             .thenThrow(new RuntimeException("建号失败"));
         when(this.synchronizer.addMembersToOutsourcingGroup(anyCollection(), any())).thenReturn(1);
 
@@ -132,7 +132,7 @@ class OutsourcingExcelImportServiceTest
     void writesSyncRecordWithPartialFailureStatus() throws Exception
     {
         parseReturns("T001");
-        when(this.synchronizer.ensureUser(eq("T001"), any()))
+        when(this.synchronizer.ensureUser(eq("T001"), any(), any()))
             .thenThrow(new RuntimeException("建号失败"));
         when(this.synchronizer.addMembersToOutsourcingGroup(anyCollection(), any())).thenReturn(0);
 
@@ -150,7 +150,7 @@ class OutsourcingExcelImportServiceTest
     void writesSyncRecordWithSuccessStatusWhenAllGood() throws Exception
     {
         parseReturns("T001");
-        when(this.synchronizer.ensureUser(eq("T001"), any()))
+        when(this.synchronizer.ensureUser(eq("T001"), any(), any()))
             .thenReturn(new DoapUserSynchronizer.EnsuredUser("XWiki.T001", true));
         when(this.synchronizer.addMembersToOutsourcingGroup(anyCollection(), any())).thenReturn(1);
 
@@ -178,7 +178,7 @@ class OutsourcingExcelImportServiceTest
             org.mockito.ArgumentCaptor.forClass(OASyncResult.class);
         verify(this.recordStore).save(captor.capture(), eq(this.context));
         assertEquals(OASyncResult.Status.FAILURE, captor.getValue().getStatus());
-        verify(this.synchronizer, never()).ensureUser(any(), any());
+        verify(this.synchronizer, never()).ensureUser(any(), any(), any());
     }
 
     @Test
@@ -187,9 +187,9 @@ class OutsourcingExcelImportServiceTest
         // runAll 的 null 同时表示"确定失败""合法 null 返回""整体超时没等到"三种含义，
         // 编排层无法区分，因此一律计失败；且必须判空后再调 getStatus()，否则 NPE
         parseReturns("T001", "T002");
-        when(this.synchronizer.ensureUser(eq("T001"), any()))
+        when(this.synchronizer.ensureUser(eq("T001"), any(), any()))
             .thenReturn(new DoapUserSynchronizer.EnsuredUser("XWiki.T001", true));
-        when(this.synchronizer.ensureUser(eq("T002"), any()))
+        when(this.synchronizer.ensureUser(eq("T002"), any(), any()))
             .thenReturn(new DoapUserSynchronizer.EnsuredUser("XWiki.T002", true));
         when(this.synchronizer.addMembersToOutsourcingGroup(anyCollection(), any())).thenReturn(1);
 
@@ -226,7 +226,7 @@ class OutsourcingExcelImportServiceTest
         // 回归：入组整体失败原先只往 errors 加一条、不改 failed，于是被判成 SUCCESS ——
         // 组里一个成员都没加进去，管理员却收到绿色的"导入完成"
         parseReturns("T001");
-        when(this.synchronizer.ensureUser(eq("T001"), any()))
+        when(this.synchronizer.ensureUser(eq("T001"), any(), any()))
             .thenReturn(new DoapUserSynchronizer.EnsuredUser("XWiki.T001", true));
         when(this.synchronizer.addMembersToOutsourcingGroup(anyCollection(), any()))
             .thenThrow(new RuntimeException("组保存失败"));
@@ -250,7 +250,7 @@ class OutsourcingExcelImportServiceTest
     void treatsRowLevelParseErrorsAsPartialFailure() throws Exception
     {
         parseReturnsWithErrors(List.of("第 2 行 staff_id 为空"), "T001");
-        when(this.synchronizer.ensureUser(eq("T001"), any()))
+        when(this.synchronizer.ensureUser(eq("T001"), any(), any()))
             .thenReturn(new DoapUserSynchronizer.EnsuredUser("XWiki.T001", true));
         when(this.synchronizer.addMembersToOutsourcingGroup(anyCollection(), any())).thenReturn(1);
 
@@ -264,7 +264,7 @@ class OutsourcingExcelImportServiceTest
     {
         parseReturnsWithErrorsAndWarnings(List.of("第 2 行 staff_id 为空"),
             List.of("第 3 行 staff_id 重复，已跳过: T001"), "T001");
-        when(this.synchronizer.ensureUser(eq("T001"), any()))
+        when(this.synchronizer.ensureUser(eq("T001"), any(), any()))
             .thenReturn(new DoapUserSynchronizer.EnsuredUser("XWiki.T001", true));
         when(this.synchronizer.addMembersToOutsourcingGroup(anyCollection(), any())).thenReturn(1);
 
@@ -303,14 +303,14 @@ class OutsourcingExcelImportServiceTest
         assertEquals(2, captor.getValue().getTotalCount());
         // 整体失败时一个用户都没处理成功，按 total = success + fail 的口径未处理者计入失败
         assertEquals(2, captor.getValue().getFailCount());
-        verify(this.synchronizer, never()).ensureUser(any(), any());
+        verify(this.synchronizer, never()).ensureUser(any(), any(), any());
     }
 
     @Test
     void treatsMissingOutcomeSlotsAsFailuresWithoutBlowingUp() throws Exception
     {
         parseReturns("T001", "T002");
-        when(this.synchronizer.ensureUser(eq("T001"), any()))
+        when(this.synchronizer.ensureUser(eq("T001"), any(), any()))
             .thenReturn(new DoapUserSynchronizer.EnsuredUser("XWiki.T001", true));
         when(this.synchronizer.addMembersToOutsourcingGroup(anyCollection(), any())).thenReturn(1);
 
@@ -332,17 +332,36 @@ class OutsourcingExcelImportServiceTest
         verify(this.synchronizer).addMembersToOutsourcingGroup(eq(List.of("XWiki.T001")), eq(this.context));
     }
 
+    @Test
+    void passesTheExcelNameToTheUserSync() throws Exception
+    {
+        OutsourcingExcelParseResult parsed = new OutsourcingExcelParseResult();
+        parsed.add("T001", "张三");
+        when(this.parser.parse(any(InputStream.class))).thenReturn(parsed);
+        when(this.synchronizer.ensureUser(eq("T001"), eq("张三"), any()))
+            .thenReturn(new DoapUserSynchronizer.EnsuredUser("XWiki.T001", true));
+        when(this.synchronizer.addMembersToOutsourcingGroup(anyCollection(), any())).thenReturn(1);
+
+        this.service.importFrom(stream(), this.context);
+
+        verify(this.synchronizer).ensureUser(eq("T001"), eq("张三"), any());
+    }
+
     private void parseReturns(String... usernames) throws IOException
     {
         OutsourcingExcelParseResult parsed = new OutsourcingExcelParseResult();
-        parsed.getUsernames().addAll(List.of(usernames));
+        for (String username : usernames) {
+            parsed.add(username, "");
+        }
         when(this.parser.parse(any(InputStream.class))).thenAnswer(invocation -> parsed);
     }
 
     private void parseReturnsWithErrors(List<String> errors, String... usernames) throws IOException
     {
         OutsourcingExcelParseResult parsed = new OutsourcingExcelParseResult();
-        parsed.getUsernames().addAll(List.of(usernames));
+        for (String username : usernames) {
+            parsed.add(username, "");
+        }
         parsed.getErrors().addAll(errors);
         when(this.parser.parse(any(InputStream.class))).thenAnswer(invocation -> parsed);
     }
@@ -351,7 +370,9 @@ class OutsourcingExcelImportServiceTest
         String... usernames) throws IOException
     {
         OutsourcingExcelParseResult parsed = new OutsourcingExcelParseResult();
-        parsed.getUsernames().addAll(List.of(usernames));
+        for (String username : usernames) {
+            parsed.add(username, "");
+        }
         parsed.getErrors().addAll(errors);
         parsed.getWarnings().addAll(warnings);
         when(this.parser.parse(any(InputStream.class))).thenAnswer(invocation -> parsed);

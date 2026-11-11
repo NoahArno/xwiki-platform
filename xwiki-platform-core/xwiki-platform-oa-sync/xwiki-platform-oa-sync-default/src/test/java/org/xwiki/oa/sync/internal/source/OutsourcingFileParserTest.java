@@ -71,6 +71,7 @@ class OutsourcingFileParserTest
     {
         String[] f = this.fields20();
         f[1] = "90001";          // 序号2 工号
+        f[2] = "王五";            // 序号3 姓名
         f[9] = "1";              // 序号10 账号状态=启用
         f[18] = "7701";          // 序号19 归口管理部门机构编号
         f[19] = "运营外包一部";    // 序号20 归口管理部门机构中文名
@@ -79,6 +80,7 @@ class OutsourcingFileParserTest
         assertEquals(0, result.getErrors().size());
         OAUserRecord r = result.getRecords().get(0);
         assertEquals("90001", r.getUsername());
+        assertEquals("王五", r.getFullName());
         assertEquals("7701_1", r.getOrgCode());
         assertEquals("运营外包一部_外包组", r.getOrgName());
         assertTrue(r.isActive());

@@ -20,10 +20,12 @@
 package org.xwiki.oa.sync.internal.excel;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
- * 外包 Excel 的解析产物：去重后的工号，以及逐行错误与警告。
+ * 外包 Excel 的解析产物：去重后的工号及其姓名，以及逐行错误与警告。
  * <p>
  * 错误会让导入整体变成 {@code PARTIAL_FAILURE}；警告只记录，不影响状态。
  *
@@ -31,7 +33,10 @@ import java.util.List;
  */
 public class OutsourcingExcelParseResult
 {
-    private final List<String> usernames = new ArrayList<>();
+    /**
+     * 工号 → 姓名（保持文件顺序，工号唯一）。没有 name/姓名 列时姓名为空串。
+     */
+    private final Map<String, String> names = new LinkedHashMap<>();
 
     private final List<String> errors = new ArrayList<>();
 
@@ -42,7 +47,27 @@ public class OutsourcingExcelParseResult
      */
     public List<String> getUsernames()
     {
-        return this.usernames;
+        return new ArrayList<>(this.names.keySet());
+    }
+
+    /**
+     * @param username the staff id
+     * @return the name read from the Excel for this staff id, or an empty string when absent
+     */
+    public String getName(String username)
+    {
+        return this.names.getOrDefault(username, "");
+    }
+
+    /**
+     * Register a parsed row.
+     *
+     * @param username the deduplicated staff id
+     * @param name the name from the Excel, possibly empty
+     */
+    void add(String username, String name)
+    {
+        this.names.put(username, name == null ? "" : name);
     }
 
     /**

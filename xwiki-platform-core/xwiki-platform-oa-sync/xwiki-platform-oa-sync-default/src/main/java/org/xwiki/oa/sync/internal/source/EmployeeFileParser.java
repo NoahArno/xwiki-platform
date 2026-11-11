@@ -94,6 +94,7 @@ public class EmployeeFileParser
             return;
         }
         String username = fields[1].trim();
+        String fullName = fields[2].trim();
         String empStatus = fields[11].trim();
         String acctStatus = fields[12].trim();
         String orgCode = fields[22].trim();
@@ -109,7 +110,9 @@ public class EmployeeFileParser
             result.getErrors().add("第 " + lineNo + " 行状态无法判定: 员工状态=" + empStatus + ", 账号状态=" + acctStatus);
             return;
         }
-        result.getRecords().add(new OAUserRecord(username, orgCode, orgName, state == UserActiveState.ACTIVE));
+        // 序号3 = 姓名。姓名缺失不算解析错误（老文件可能没有这一列），同步阶段会跳过空姓名。
+        result.getRecords().add(new OAUserRecord(username, fullName, orgCode, orgName,
+            state == UserActiveState.ACTIVE));
     }
 
     static UserActiveState computeState(String empStatus, String acctStatus)

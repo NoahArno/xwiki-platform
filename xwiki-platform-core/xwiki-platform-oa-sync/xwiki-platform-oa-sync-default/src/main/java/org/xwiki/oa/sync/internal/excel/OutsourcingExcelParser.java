@@ -22,6 +22,7 @@ package org.xwiki.oa.sync.internal.excel;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.LinkedHashSet;
+import java.util.Locale;
 import java.util.Set;
 import java.util.regex.Pattern;
 
@@ -40,7 +41,9 @@ import org.xwiki.component.annotation.Component;
 
 /**
  * 解析科技外包用户 Excel：只读第一个 sheet，第 1 行是表头，
- * 从 B 列取 {@code staff_id}，其余列全部忽略。
+ * 从 B 列取 {@code staff_id}，从表头为 {@code name} 或 {@code 姓名} 的列取姓名，其余列全部忽略。
+ * <p>
+ * 没有姓名列时不报错（只记一条警告），导入行为与之前一致；姓名单元格为空则跳过该人的姓名。
  * <p>
  * 行级问题不中断解析：非法行记入错误/警告，其余行照常返回。
  *
@@ -59,6 +62,11 @@ public class OutsourcingExcelParser
      * 表头行号（0-based）：第 1 行。
      */
     public static final int HEADER_ROW_INDEX = 0;
+
+    /**
+     * 姓名列表头的可接受写法（忽略大小写与首尾空白）。
+     */
+    private static final Set<String> NAME_HEADERS = Set.of("name", "姓名");
 
     /**
      * 工号最大长度。255 是一个刻意收紧的上限（xwikidoc 的 {@code XWD_NAME}/{@code XWD_FULLNAME}
@@ -87,9 +95,13 @@ public class OutsourcingExcelParser
             }
             Sheet sheet = workbook.getSheetAt(0);
             DataFormatter formatter = new DataFormatter();
+            int nameColumn = findNameColumn(sheet, formatter);
+            if (nameColumn < 0) {
+                result.getWarnings().add("未找到 name/姓名 列，本次不导入姓名");
+            }
             Set<String> seen = new LinkedHashSet<>();
             for (int rowIndex = HEADER_ROW_INDEX + 1; rowIndex <= sheet.getLastRowNum(); rowIndex++) {
-                parseRow(sheet.getRow(rowIndex), rowIndex, formatter, seen, result);
+                parseRow(sheet.getRow(rowIndex), rowIndex, formatter, nameColumn, seen, result);
             }
         } catch (IOException e) {
             throw e;
@@ -118,7 +130,7 @@ public class OutsourcingExcelParser
         }
     }
 
-    private void parseRow(Row row, int rowIndex, DataFormatter formatter, Set<String> seen,
+    private void parseRow(Row row, int rowIndex, DataFormatter formatter, int nameColumn, Set<String> seen,
         OutsourcingExcelParseResult result)
     {
         if (row == null) {
@@ -153,7 +165,52 @@ public class OutsourcingExcelParser
             result.getWarnings().add("第 " + displayRow(rowIndex) + " 行 staff_id 重复，已跳过: " + staffId);
             return;
         }
-        result.getUsernames().add(staffId);
+        result.add(staffId, nameColumn < 0 ? "" : readName(row.getCell(nameColumn), formatter));
+    }
+
+    /**
+     * 按表头定位姓名列，支持 {@code name} 与 {@code 姓名} 两种写法。
+     *
+     * @param sheet the first sheet
+     * @param formatter the cell formatter
+     * @return the 0-based name column index, or {@code -1} when the sheet has no such column
+     */
+    private int findNameColumn(Sheet sheet, DataFormatter formatter)
+    {
+        Row header = sheet.getRow(HEADER_ROW_INDEX);
+        if (header == null) {
+            return -1;
+        }
+        for (int column = 0; column < header.getLastCellNum(); column++) {
+            Cell cell = header.getCell(column);
+            if (cell == null) {
+                continue;
+            }
+            String text = formatter.formatCellValue(cell).strip().toLowerCase(Locale.ROOT);
+            if (NAME_HEADERS.contains(text)) {
+                return column;
+            }
+        }
+        return -1;
+    }
+
+    /**
+     * 读取姓名单元格。姓名是辅助信息：公式/错误值等取不到的情况按空处理，不因此让整行失败。
+     *
+     * @param cell the name cell (may be {@code null})
+     * @param formatter the cell formatter
+     * @return the normalized name, never {@code null}
+     */
+    private String readName(Cell cell, DataFormatter formatter)
+    {
+        if (cell == null) {
+            return "";
+        }
+        CellType type = cell.getCellType();
+        if (type == CellType.FORMULA || type == CellType.ERROR || type == CellType.BOOLEAN) {
+            return "";
+        }
+        return normalize(formatter.formatCellValue(cell));
     }
 
     /**

@@ -111,7 +111,8 @@ public class OutsourcingExcelImportService
         // 两阶段并非同一个 XWikiContext；当前两者指向同一 wiki，故行为一致，此处只记录不改。
         List<Callable<UserOutcome>> tasks = new ArrayList<>(usernames.size());
         for (String username : usernames) {
-            tasks.add(() -> ensureUser(username));
+            String fullName = parsed.getName(username);
+            tasks.add(() -> ensureUser(username, fullName));
         }
         List<UserOutcome> outcomes;
         try {
@@ -181,11 +182,11 @@ public class OutsourcingExcelImportService
         saveFailureRecord(0, message, context);
     }
 
-    private UserOutcome ensureUser(String username)
+    private UserOutcome ensureUser(String username, String fullName)
     {
         XWikiContext context = this.contextProvider.get();
         try {
-            DoapUserSynchronizer.EnsuredUser ensured = this.synchronizer.ensureUser(username, context);
+            DoapUserSynchronizer.EnsuredUser ensured = this.synchronizer.ensureUser(username, fullName, context);
             return new UserOutcome(username,
                 ensured.isCreated() ? UserOutcome.Status.CREATED : UserOutcome.Status.EXISTED,
                 ensured.getFullName(), null);

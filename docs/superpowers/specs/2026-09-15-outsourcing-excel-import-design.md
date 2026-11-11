@@ -41,6 +41,7 @@ MQ 侧的权威行为定义在
 | 3 | 用户不存在 → `wiki.createUser(username, 空Map)` | **调用同一个方法** |
 | 4 | 加入唯一固定组 `DoapMqConstants.OUTSOURCING_GROUP_NAME` | **引用同一个常量**，不复制字符串 |
 | 5 | `isDeleted=true` 或 `status=dismission` → 禁用；否则保持原状 | Excel 无状态列，**导入不做任何禁用**（只建号 + 入组） |
+| 6 | MQ 消息不带姓名，只建号 | 姓名列为**可选**：表头 `name` 或 `姓名`，有则写入/覆盖 `XWikiUsers.first_name`，无则只记一条警告 |
 
 **实现手段**：不复制任何逻辑，而是把 `DoapUserSynchronizer` 内部拆成可复用的方法，Excel 导入调用同一份代码。这样「与 MQ 一致」是结构上保证的，而不是靠人工同步两份代码。
 
@@ -520,5 +521,5 @@ body 为合法 JSON 且保留 `AccessDeniedException` 作为 cause。
 - 按机构/部门分组（组方案唯一，就是「开发中心科技外包组」）
 - 导入时设置启用/禁用状态（Excel 无状态列；禁用由 MQ 负责）
 - 把 Excel 接入现有 `OASyncSource` / FTP / 定时 Job 链路
-- 从 Excel 读取姓名、邮箱等资料字段（其余列一律忽略）
+- 从 Excel 读取邮箱等资料字段（姓名字段现已支持，见 §2 表第 6 条；其余列一律忽略）
 - 异步 Job + 进度条

@@ -234,6 +234,28 @@ class DoapUserSynchronizerTest
         return members;
     }
 
+    @Test
+    void setsNameWhenProvidedOnEnsureUser() throws Exception
+    {
+        this.synchronizer.ensureUser("10086", "张三", this.context);
+
+        BaseObject user = userDoc("10086").getXObject(
+            new DocumentReference(this.context.getWikiId(), "XWiki", "XWikiUsers"));
+        assertEquals("张三", user.getStringValue("first_name"));
+        assertEquals("", user.getStringValue("last_name"));
+    }
+
+    @Test
+    void overwritesExistingNameOnEnsureUser() throws Exception
+    {
+        this.synchronizer.ensureUser("10086", "张三", this.context);
+        this.synchronizer.ensureUser("10086", "李四", this.context);
+
+        BaseObject user = userDoc("10086").getXObject(
+            new DocumentReference(this.context.getWikiId(), "XWiki", "XWikiUsers"));
+        assertEquals("李四", user.getStringValue("first_name"));
+    }
+
     private XWikiDocument userDoc(String username) throws Exception
     {
         return this.context.getWiki().getDocument(

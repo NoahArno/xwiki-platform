@@ -33,6 +33,7 @@ import org.slf4j.LoggerFactory;
 import org.xwiki.component.annotation.Component;
 import org.xwiki.model.reference.DocumentReference;
 import org.xwiki.model.reference.EntityReference;
+import org.xwiki.oa.sync.internal.sync.UserNameUpdater;
 import org.xwiki.oa.sync.mq.DoapMqConstants;
 import org.xwiki.oa.sync.mq.model.DoapUserMessage;
 
@@ -161,7 +162,7 @@ public class DoapUserSynchronizer
     }
 
     /**
-     * 幂等建号：用户不存在则按工号新建。
+     * 幂等建号：用户不存在则按工号新建（不写姓名）。
      *
      * @param username the staff id, also the XWiki user name
      * @param context the XWiki context
@@ -169,6 +170,20 @@ public class DoapUserSynchronizer
      * @throws XWikiException if the user cannot be created
      */
     public EnsuredUser ensureUser(String username, XWikiContext context) throws XWikiException
+    {
+        return ensureUser(username, null, context);
+    }
+
+    /**
+     * 幂等建号，并在数据源提供姓名时写入/覆盖用户资料中的姓名。
+     *
+     * @param username the staff id, also the XWiki user name
+     * @param fullName the display name from the data source; {@code null} or blank leaves the profile untouched
+     * @param context the XWiki context
+     * @return the ensured user (full name + whether it was created now)
+     * @throws XWikiException if the user cannot be created
+     */
+    public EnsuredUser ensureUser(String username, String fullName, XWikiContext context) throws XWikiException
     {
         XWiki wiki = context.getWiki();
         DocumentReference userRef = new DocumentReference(context.getWikiId(), "XWiki", username);
@@ -183,6 +198,7 @@ public class DoapUserSynchronizer
         if (created) {
             LOGGER.info("OA 用户同步新建用户: [{}]", username);
         }
+        UserNameUpdater.updateIfNeeded(userRef, fullName, context);
         return new EnsuredUser(userDoc.getFullName(), created);
     }
 

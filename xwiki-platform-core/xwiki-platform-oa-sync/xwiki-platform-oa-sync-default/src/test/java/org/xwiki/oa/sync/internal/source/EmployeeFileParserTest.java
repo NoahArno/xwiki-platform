@@ -70,6 +70,7 @@ class EmployeeFileParserTest
     {
         String[] f = this.fields24();
         f[1] = "10086";
+        f[2] = "张三";
         f[10] = "1";
         f[11] = "1";
         f[12] = "1";
@@ -80,6 +81,7 @@ class EmployeeFileParserTest
         assertEquals(0, result.getErrors().size());
         OAUserRecord r = result.getRecords().get(0);
         assertEquals("10086", r.getUsername());
+        assertEquals("张三", r.getFullName());
         assertEquals("8801", r.getOrgCode());
         assertEquals("科技部", r.getOrgName());
         assertTrue(r.isActive());

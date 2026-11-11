@@ -28,6 +28,8 @@ public class OAUserRecord
 {
     private final String username;
 
+    private final String fullName;
+
     private final String orgCode;
 
     private final String orgName;
@@ -36,13 +38,15 @@ public class OAUserRecord
 
     /**
      * @param username the employee number used as the XWiki username
+     * @param fullName the employee display name (may be {@code null} or blank when the source has no name)
      * @param orgCode the unique organization code (permission group unique key)
      * @param orgName the Chinese organization name (group display name)
      * @param active whether the user should be active (enabled) in XWiki
      */
-    public OAUserRecord(String username, String orgCode, String orgName, boolean active)
+    public OAUserRecord(String username, String fullName, String orgCode, String orgName, boolean active)
     {
         this.username = username;
+        this.fullName = fullName;
         this.orgCode = orgCode;
         this.orgName = orgName;
         this.active = active;
@@ -54,6 +58,14 @@ public class OAUserRecord
     public String getUsername()
     {
         return this.username;
+    }
+
+    /**
+     * @return the employee display name, or {@code null}/blank when the source doesn't provide one
+     */
+    public String getFullName()
+    {
+        return this.fullName;
     }
 
     /**

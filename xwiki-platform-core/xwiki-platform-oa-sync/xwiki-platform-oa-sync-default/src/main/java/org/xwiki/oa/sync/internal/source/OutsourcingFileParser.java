@@ -32,6 +32,7 @@ import org.xwiki.oa.sync.model.OASyncParseResult;
  * Parses the IOA_NON_EMPLOYEE_WIKI file (业务外包用户): GBK content, fields separated by CHAR(06), 1-based indexes.
  * <ul>
  *   <li>序号2 = 工号（XWiki 用户名）</li>
+ *   <li>序号3 = 姓名（写入用户资料，空值不覆盖已有姓名）</li>
  *   <li>序号10 = 账号状态（0=禁用，1=启用；无员工状态，仅凭账号状态决定是否禁用）</li>
  *   <li>序号19 = 归口管理部门机构编号；作为权限组唯一标识，编号后追加 {@code _1}</li>
  *   <li>序号20 = 归口管理部门机构中文名；作为权限组显示名，名称后追加 {@code _外包组}</li>
@@ -104,6 +105,7 @@ public class OutsourcingFileParser
         }
         // 1-based index N == fields[N-1]
         String username = fields[1].trim();
+        String fullName = fields[2].trim();
         String acctStatus = fields[9].trim();
         String orgCode = fields[18].trim();
         String orgName = fields[19].trim();
@@ -126,6 +128,6 @@ public class OutsourcingFileParser
         }
         boolean active = ACCOUNT_STATUS_ENABLED.equals(acctStatus);
         // 机构编号/名称追加后缀，作为权限组唯一标识，避免与行员机构组（纯编号）冲突。
-        result.getRecords().add(new OAUserRecord(username, orgCode + "_1", orgName + "_外包组", active));
+        result.getRecords().add(new OAUserRecord(username, fullName, orgCode + "_1", orgName + "_外包组", active));
     }
 }

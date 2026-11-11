@@ -88,7 +88,7 @@ class DefaultOASyncServiceTest
         when(this.ftpDownloader.download("/comm/bdpp/oa/20260805/x.dat")).thenReturn(file);
 
         OASyncParseResult parseResult = new OASyncParseResult();
-        parseResult.getRecords().add(new OAUserRecord("10086", "8801", "科技部", true));
+        parseResult.getRecords().add(new OAUserRecord("10086", null, "8801", "科技部", true));
         when(this.source.parse(any(Path.class))).thenReturn(parseResult);
         when(this.configuration.getSourceDateOffsetDays("employee")).thenReturn(1);
 

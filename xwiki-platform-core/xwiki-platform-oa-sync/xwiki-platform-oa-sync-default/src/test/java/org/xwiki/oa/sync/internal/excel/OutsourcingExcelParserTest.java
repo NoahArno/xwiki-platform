@@ -71,8 +71,50 @@ class OutsourcingExcelParserTest
         OutsourcingExcelParseResult result = parse(file);
 
         assertEquals(List.of("T001", "T002"), result.getUsernames());
+        assertEquals("张三", result.getName("T001"));
+        assertEquals("李四", result.getName("T002"));
         assertTrue(result.getErrors().isEmpty());
         assertTrue(result.getWarnings().isEmpty());
+    }
+
+    @Test
+    void readsNameColumnByEnglishHeader() throws Exception
+    {
+        Path file = xlsx(new String[] { "部门", "staff_id", "name" },
+            new String[] { "科技部", "T001", "张三" });
+
+        OutsourcingExcelParseResult result = parse(file);
+
+        assertEquals(List.of("T001"), result.getUsernames());
+        assertEquals("张三", result.getName("T001"));
+        assertTrue(result.getWarnings().isEmpty(), result.getWarnings().toString());
+    }
+
+    @Test
+    void acceptsBlankNamesAndKeepsEmptyString() throws Exception
+    {
+        Path file = xlsx(new String[] { "姓名", "staff_id" },
+            new String[] { null, "T001" });
+
+        OutsourcingExcelParseResult result = parse(file);
+
+        assertEquals(List.of("T001"), result.getUsernames());
+        assertEquals("", result.getName("T001"));
+        assertTrue(result.getErrors().isEmpty());
+    }
+
+    @Test
+    void warnsWhenNameColumnIsMissing() throws Exception
+    {
+        Path file = xlsx(new String[] { "部门", "staff_id" },
+            new String[] { "科技部", "T001" });
+
+        OutsourcingExcelParseResult result = parse(file);
+
+        assertEquals(List.of("T001"), result.getUsernames());
+        assertEquals("", result.getName("T001"));
+        assertEquals(1, result.getWarnings().size());
+        assertTrue(result.getWarnings().get(0).contains("姓名"), result.getWarnings().toString());
     }
 
     @Test
