@@ -195,6 +195,10 @@ require(['deferred!ckeditor', 'xwiki-suggestUsers', 'jquery', 'xwiki-meta'], fun
         marker: '@',
         minChars: 0,
         itemsLimit: 6,
+        // The mentions plugin default pattern only matches Latin characters, so typing a CJK name after '@'
+        // never triggers the autocomplete (the server side already searches first_name and last_name).
+        // Extend the pattern with the CJK ranges (Han, Han Extension A, CJK Compatibility, Kana, Hangul).
+        pattern: /@[_a-zA-Z0-9À-ž\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF\u3040-\u30FF\uAC00-\uD7AF]*$/,
         itemTemplate:
          `&lt;li data-id="{id}" class="ckeditor-autocomplete-item"&gt;
             &lt;div&gt;
