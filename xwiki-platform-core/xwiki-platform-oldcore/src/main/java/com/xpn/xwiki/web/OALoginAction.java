@@ -45,6 +45,7 @@ import com.xpn.xwiki.XWikiContext;
 import com.xpn.xwiki.XWikiException;
 import com.xpn.xwiki.internal.session.SessionRegistry;
 import com.xpn.xwiki.internal.user.UserAuthenticatedEventNotifier;
+import com.xpn.xwiki.user.impl.xwiki.LoginRedirectHelper;
 
 /**
  * Servlet for handling OA (Office Automation) single sign-on (SSO) callbacks.
@@ -124,6 +125,10 @@ public class OALoginAction extends HttpServlet
             String principalName = context.getWikiId() + ":" + user;
             SimplePrincipal principal = new SimplePrincipal(principalName);
 
+            // Retrieve the page the user originally asked for before invalidating the pre-authentication session
+            // (the pending target is stored in that session).
+            String pendingTarget = LoginRedirectHelper.consumeTarget(request);
+
             // Session fixation protection: never reuse the pre-authentication session after a successful login.
             HttpSession previousSession = request.getSession(false);
             if (previousSession != null) {
@@ -150,11 +155,14 @@ public class OALoginAction extends HttpServlet
             recordAudit(LoginEventType.LOGIN_SUCCESS, LoginChannel.OA, principalName,
                 request.getRemoteAddr(), "OA 跳转登录成功");
 
-            // ⑦ Redirect to wiki home page
-            String redirectUrl = context.getURLFactory().createURL(
-                context.getWiki().getDefaultSpace(context),
-                context.getWiki().getDefaultPage(context), "view", context
-            ).toString();
+            // ⑦ Redirect back to the page the user originally asked for, or to the wiki home page.
+            String redirectUrl = pendingTarget;
+            if (StringUtils.isBlank(redirectUrl)) {
+                redirectUrl = context.getURLFactory().createURL(
+                    context.getWiki().getDefaultSpace(context),
+                    context.getWiki().getDefaultPage(context), "view", context
+                ).toString();
+            }
             response.sendRedirect(response.encodeRedirectURL(redirectUrl));
 
         } catch (XWikiException e) {

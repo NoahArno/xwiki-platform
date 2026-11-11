@@ -382,8 +382,9 @@ xwiki.authentication.logoutpage=(/|/[^/]+/|/wiki/[^/]+/)logout/*
 #-# OA SSO: Pre-shared key for MD5 signature verification (assigned by the OA system).
 # xwiki.authentication.oa.key=
 
-#-# OA SSO: When the user's session or remember-me cookie expires, redirect to this URL
-#-# instead of the XWiki login page. Unset (commented out) to keep the standard behavior.
+#-# OA SSO: URL of the OA/知悉 portal. When set, unauthenticated users are shown a login page that
+#-# explains that an OA/知悉 login is required and links to this URL (the page they asked for is restored
+#-# after a successful login). Unset (commented out) to keep the standard behavior.
 # xwiki.authentication.oa.homepage=http://oa.company.com/
 
 #-# 知悉 (DOAP) OAuth2 SSO: DOAP authentication center host (no trailing slash).

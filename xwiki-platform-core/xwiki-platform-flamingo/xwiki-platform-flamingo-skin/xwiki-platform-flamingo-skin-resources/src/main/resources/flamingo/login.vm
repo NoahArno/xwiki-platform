@@ -34,11 +34,18 @@
 ### OA/知悉 单点登录模式：本 wiki 只允许通过统一认证登录，登录页不再提供本地账号密码表单。
 ### 开关是 xwiki.cfg 的 xwiki.authentication.oa.homepage（未配置时下面的原生登录表单依然可用）。
 ###
+#set ($oaHomepage = $xwiki.getXWiki().Param('xwiki.authentication.oa.homepage'))
 #template("startpage.vm")
 <div class="main layoutsubsection">
 <main id="mainContentArea">
 #xwikimessageboxstart($services.localization.render('login') '')
-<p>请通过OA/知悉单点登录访问</p>
+#if ("$!request.xredirect" != '')
+<p><strong>您尚未登录，或登录状态已过期。</strong></p>
+<p>访问该页面需要先登录。请通过 OA/知悉 单点登录后重试，登录成功会自动回到刚才访问的页面（登录页将在新标签页打开）。</p>
+#else
+<p>请通过 OA/知悉 单点登录访问（将在新标签页打开）。</p>
+#end
+<p><a class="btn btn-primary" href="$escapetool.xml($oaHomepage)" target="_blank" rel="noopener noreferrer">前往 OA/知悉 登录</a></p>
 #xwikimessageboxend()
 </main>
 </div>

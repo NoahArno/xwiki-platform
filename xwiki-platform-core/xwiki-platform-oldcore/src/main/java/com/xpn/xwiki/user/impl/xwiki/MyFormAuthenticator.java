@@ -96,14 +96,6 @@ public class MyFormAuthenticator extends FormAuthenticator implements XWikiAuthe
     public void showLogin(HttpServletRequest request, HttpServletResponse response, XWikiContext context)
         throws IOException
     {
-        // If OA homepage is configured, redirect there instead of showing XWiki login page
-        if (StringUtils.isNotBlank(this.oaHomepage)) {
-            LOGGER.warn("showLogin(context): redirecting to OA homepage [{}]", this.oaHomepage);
-            response.sendRedirect(this.oaHomepage);
-            response.flushBuffer();
-            return;
-        }
-
         if ("1".equals(request.getParameter("basicauth"))) {
             String realmName = context.getWiki().Param("xwiki.authentication.realmname");
             if (realmName == null) {
@@ -118,11 +110,12 @@ public class MyFormAuthenticator extends FormAuthenticator implements XWikiAuthe
     @Override
     public void showLogin(HttpServletRequest request, HttpServletResponse response) throws IOException
     {
-        // If OA homepage is configured, redirect there instead of showing XWiki login page
         if (StringUtils.isNotBlank(this.oaHomepage)) {
-            LOGGER.warn("showLogin(no-context): redirecting to OA homepage [{}]", this.oaHomepage);
-            response.sendRedirect(this.oaHomepage);
-            return;
+            // Do not redirect straight to the OA portal: the user would land on a foreign page without any
+            // explanation and would lose the page they asked for. Remember that page and go through the login page
+            // instead; in OA mode it explains that an OA/知悉 login is required and links to the portal.
+            LoginRedirectHelper.rememberTarget(request);
+            LOGGER.info("showLogin: showing the OA login prompt instead of redirecting to [{}]", this.oaHomepage);
         }
 
         String savedRequestId = request.getParameter(SavedRequestManager.getSavedRequestIdentifier());

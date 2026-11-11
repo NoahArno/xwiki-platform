@@ -59,6 +59,7 @@ import com.xpn.xwiki.XWikiContext;
 import com.xpn.xwiki.XWikiException;
 import com.xpn.xwiki.internal.session.SessionRegistry;
 import com.xpn.xwiki.internal.user.UserAuthenticatedEventNotifier;
+import com.xpn.xwiki.user.impl.xwiki.LoginRedirectHelper;
 
 /**
  * Servlet for handling Zhixi (知悉) OAuth2 single sign-on via the DOAP authentication center.
@@ -389,6 +390,10 @@ public class ZhixiOAuth2LoginAction extends HttpServlet
         String principalName = context.getWikiId() + ":" + user;
         SimplePrincipal principal = new SimplePrincipal(principalName);
 
+        // Retrieve the page the user originally asked for before invalidating the pre-authentication session
+        // (the pending target is stored in that session).
+        String pendingTarget = LoginRedirectHelper.consumeTarget(request);
+
         // Session fixation protection: never reuse the session that held the OAuth2 state after a successful login.
         HttpSession previousSession = request.getSession(false);
         if (previousSession != null) {
@@ -418,11 +423,14 @@ public class ZhixiOAuth2LoginAction extends HttpServlet
         recordAudit(LoginEventType.LOGIN_SUCCESS, LoginChannel.ZHIXI,
             principalName, request.getRemoteAddr(), "知悉 OAuth2 登录成功");
 
-        // Redirect to the wiki home page
-        String redirectUrl = context.getURLFactory().createURL(
-            context.getWiki().getDefaultSpace(context),
-            context.getWiki().getDefaultPage(context), "view", context
-        ).toString();
+        // Redirect back to the page the user originally asked for, or to the wiki home page.
+        String redirectUrl = pendingTarget;
+        if (StringUtils.isBlank(redirectUrl)) {
+            redirectUrl = context.getURLFactory().createURL(
+                context.getWiki().getDefaultSpace(context),
+                context.getWiki().getDefaultPage(context), "view", context
+            ).toString();
+        }
         response.sendRedirect(response.encodeRedirectURL(redirectUrl));
     }
 
