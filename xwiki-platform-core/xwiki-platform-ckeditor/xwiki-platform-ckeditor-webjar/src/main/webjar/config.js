@@ -142,11 +142,34 @@ CKEDITOR.editorConfig = function(config) {
           rowspan: true
         }
       },
+      // Keep the legacy font attributes, because the xwiki-filter plugin converts them into inline styles.
+      font: {
+        propertiesOnly: true,
+        attributes: {
+          color: true,
+          face: true,
+          size: true
+        }
+      },
+      // Keep all the inline styles and CSS classes, so that copying styled content (e.g. colored text, a colored table
+      // cell, a custom font size) from one page to another preserves the formatting. The XWiki Rendering outputs the
+      // styling using the style attribute of various elements (SPAN for inline styles, TD / TH for table cells, etc).
+      // Note that only the style and class attributes are kept: the attributes that could change the document
+      // structure (e.g. id) or that could be used to execute code (e.g. event handlers) are still filtered out.
+      'span div': {
+        // Keep DIV and SPAN only when they carry a style or a class, otherwise they are replaced by their child nodes
+        // (see the $1 rule below) in order to keep the generated wiki syntax simple.
+        match: function(element) {
+          return (element.styles && Object.keys(element.styles).length > 0) || element.attributes.class;
+        },
+        styles: true,
+        classes: true
+      },
       // Allowed elements.
       $1: {
         // Allow all elements except for:
-        // * DIV and SPAN, which are generally used for styling (DIVs will be replaced with paragraphs, if possible,
-        //   otherwise with their child nodes; SPANs will be replaced with their child nodes)
+        // * DIV and SPAN that don't carry a style or a class, which are generally used only for styling (they are
+        //   replaced with their child nodes, see the rule above)
         // * lone paragraphs, when inside a list item, table cell, definition list or block quote (in order to simplify
         //   the generated wiki syntax; they will be replaced by their child nodes)
         match: function(element) {
@@ -163,7 +186,9 @@ CKEDITOR.editorConfig = function(config) {
             element.name = 'lone-paragraph';
           }
           return allowed;
-        }
+        },
+        styles: true,
+        classes: true
       }
     },
     plugins: config.plugins + ',' + [
