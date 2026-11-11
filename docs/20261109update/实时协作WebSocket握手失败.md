@@ -12,7 +12,10 @@
 
 **服务端（Tomcat + XWiki）和网络链路都正常**。真正的原因是：终端 DLP 客户端（`TerminalDLP`）注入到了浏览器进程里，它在解析 HTTP 响应时把 WebSocket 升级的 `101 Switching Protocols` 当成"非最终响应"丢掉响应头，只把后面的数据帧交给浏览器，于是浏览器拿到一段"没有状态行"的字节流，报 `ERR_INVALID_HTTP_RESPONSE`。
 
-由于**每次连接都是独立的**，客户端重试即可规避：本仓库已改为首次连接最多重试 20 次（无间隔），Chrome 下 20% 的单次失败率会被压到可忽略。
+由于**每次连接都是独立的**，客户端重试即可规避。本次做了两级修复：
+
+1. **单次连接内**：首次连接最多重试 20 次（无间隔），把 20% 的偶发失败压到可忽略；
+2. **跨编辑会话**：修掉 `loader.js` 里"失败一次后 `ready` promise 被污染、后续点编辑根本不发起连接"的粘性问题（这正是"失败后必须刷新页面才能恢复"的原因）。
 
 ---
 
@@ -34,6 +37,7 @@ Uncaught (in promise) Error: Failed to join the realtime collaboration.
 | 项 | 说明 |
 |---|---|
 | 触发时机 | 不确定，"有时候"；刷新页面后更容易出现 |
+| **失败之后** | **同一页面内再点「编辑」一定还是失败**（连 WebSocket 都不会发起），只有刷新页面才能恢复（见 4.1） |
 | 失败后果 | 实时工具栏不出现，编辑器**降级为单人编辑**（能正常保存，但不会与他人同步） |
 | 数据风险 | 无。只是没进协作，不丢内容 |
 | 影响范围 | 该机器上的所有浏览器（Chrome 4/20≈20%、Firefox 12/20≈60%） |
@@ -203,6 +207,25 @@ C:\Program Files (x86)\TerminalDLP\Workspace1\bin\x64\PrinterAgent64.dll
 
 为什么重试有效：失败是**每次连接独立**的（同一份日志里 2.5 秒内一次成功一次失败；同一页面连续 20 次里 4 次失败且与成功交替），重新建立一条新连接就能重新掷一次骰子。
 
+### 4.1 放大因素：失败一次之后，页面内再也连不上（粘性失败）
+
+除了 DLP 丢 101 这个主因，`loader.js` 自身还有一个放大问题，它正好解释了"失败之后怎么点都没用、非要刷新页面"：
+
+```js
+// loader.js（修复前）
+toBeReady: function() {
+  this.ready = this.ready.then(joinAllUsers);   // ← 在 rejected promise 上 .then，joinAllUsers 不会被调用
+  return this.ready;
+},
+
+ready: joinAllUsers()                            // ← 模块加载时就开始第一次连接
+```
+
+第一次连接失败后 `this.ready` 变成 **rejected** 且永远不会恢复；此后每次点「编辑」都执行 `this.ready.then(joinAllUsers)`，由于 Promise 已 rejected，**`joinAllUsers` 根本不会被调用**，`toBeReady()` 立刻以原来的错误 reject——第二次、第三次点编辑都直接失败，连 WebSocket 请求都不会发出去。刷新页面等价于重建这个模块、重新初始化 `ready`，所以"刷新就好了"。
+
+两者关系：**首次失败是概率问题（DLP，约 20%），失败之后的粘性是代码问题（必然）**。旧代码把两者叠加，才让人感觉"一坏就一直坏"。
+
+
 ---
 
 ## 5. 修复方法（本仓库已修改）
@@ -265,6 +288,27 @@ C:\Program Files (x86)\TerminalDLP\Workspace1\bin\x64\PrinterAgent64.dll
 | 失败兜底 | 20 次都失败 → 抛原错误 → 插件提示 `Failed to join the realtime collaboration` → 降级单人编辑，行为与改前一致 |
 | 服务端开销 | 每次失败尝试会在服务端短暂建立一个 WsSession 随即关闭（`onOpen` → `onClose`），无残留；按 20% 失败率，平均每次进入协作约 1.25 次连接 |
 | 控制台 | 每次失败打印 `[realtime] Failed to connect to the Netflux WebSocket (attempt n/20), retrying...`，便于线上观察 |
+
+### 5.3 第二个改动：让失败后可以重试（粘性失败）
+
+`toBeReady()` 在链式调用前先吞掉上一次的 rejection：
+
+```diff
+     toBeReady: function() {
+-      this.ready = this.ready.then(joinAllUsers);
++      this.ready = this.ready.catch(error => {
++        console.debug('[realtime] The previous attempt to join the realtime session failed.', error);
++      }).then(joinAllUsers);
+       return this.ready;
+     },
+```
+
+效果：每次点「编辑」都会真正执行一遍 `joinAllUsers()`（`allRt.network` 为空时就会重新发起连接），而不是立刻拿到上一次的错误。配合 5.1 的 20 次重试，形成两级兜底：
+
+| 层级 | 触发时机 | 作用 |
+|---|---|---|
+| 第一级 | 单次 join 内部 | 20 次立即重试，吃掉偶发的单次失败 |
+| 第二级 | 每次点「编辑」 | 即使上一轮彻底失败，下一次点击也会重新连接，**不需要刷新页面** |
 
 ---
 
@@ -340,6 +384,13 @@ webjar 的 URL 是 `…/xwiki-platform-realtime-webjar/18.1.0/loader.js?r=1`，*
 | 前 2 次失败、第 3 次成功 | 共 3 次尝试、2 次 disconnect、2 条 warn，返回可用的 network |
 | 首次即成功 | 1 次尝试、0 条 warn，立即返回 |
 | 全部失败 | 20 次尝试、20 次 disconnect、19 条 warn，最后抛出原错误（24 ms 内完成，无间隔） |
+
+`toBeReady()` 的粘性失败也用 Node 桩对象复现并验证过（模拟"第一次连接失败 → 故障恢复 → 再次点编辑"）：
+
+| 实现 | 故障中第 1 次点编辑 | 故障恢复后第 2 次点编辑（不刷新页面） |
+|---|---|---|
+| 修复前 | 失败（`joinAllUsers` 累计调用 1 次） | **仍然失败，且没有发起任何连接**（累计调用仍为 1 次） |
+| 修复后 | 失败（累计调用 2 次） | **成功**（累计调用 3 次） |
 
 ### 7.2 线上验证（有 DLP 的机器）
 

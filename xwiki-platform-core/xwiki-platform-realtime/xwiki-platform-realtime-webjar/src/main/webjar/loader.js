@@ -677,7 +677,14 @@ define('xwiki-realtime-loader', [
     },
 
     toBeReady: function() {
-      this.ready = this.ready.then(joinAllUsers);
+      // The previous attempt to join the realtime session may have failed (e.g. the WebSocket connection was refused
+      // or broken by an intermediary). In that case the stored promise is rejected and chaining on it would skip the
+      // joinAllUsers() call, making the failure sticky for the whole life of the page: clicking Edit again would fail
+      // immediately, without even trying to connect, until the page is reloaded. We swallow the previous rejection so
+      // that each call retries.
+      this.ready = this.ready.catch(error => {
+        console.debug('[realtime] The previous attempt to join the realtime session failed.', error);
+      }).then(joinAllUsers);
       return this.ready;
     },
 
