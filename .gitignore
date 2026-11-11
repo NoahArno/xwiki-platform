@@ -77,3 +77,7 @@ xwiki-platform-core/xwiki-platform-web/xwiki-platform-web-templates/src/main/res
 node_modules/
 .nx/
 .DS_Store
+
+
+.tmp
+tmp
