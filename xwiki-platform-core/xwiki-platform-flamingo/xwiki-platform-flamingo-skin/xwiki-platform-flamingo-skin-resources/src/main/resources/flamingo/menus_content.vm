@@ -104,6 +104,21 @@
   #end
   #set ($discard = $topStaticExtensions.add( { 'content': "$!createMenu", 'order': 20000}))
   ##
+  ## FAVORITE menu
+  ##
+  ## The Like extension is used to favorite pages: the button is displayed in the content menu, next to the Edit, Create
+  ## and Watch (Follow) buttons, and it is kept in sync with the like button displayed in the page footer.
+  ## We only display it for users who are actually allowed to like the current page, consistently with the Watch
+  ## button which is hidden for guests.
+  #define ($favoriteMenu)
+    #if ($services.like && $xcontext.action == 'view' && !$isGuest && !$doc.isNew())
+      #if ($services.like.displayButton($doc) && $services.like.isAuthorized($doc))
+        #displayFavoriteButton()
+      #end
+    #end
+  #end
+  #set ($discard = $topStaticExtensions.add( { 'content': "$!favoriteMenu", 'order': 30000}))
+  ##
   ## MORE ACTIONS menu
   ##
   #define ($actionsMenu)
@@ -249,6 +264,63 @@
  *#
 #macro(displayCreateButton)
   #displayMenu('tmCreate', 'add', '', 'core.menu.create', true, $doc.getURL('create'), $extraAttributes)
+#end
+
+#**
+ * Display the favorite button, based on the Like extension: the "likes" are used to favorite pages.
+ *
+ * The button is displayed in the content menu, next to the Edit, Create and Watch (Follow) buttons, and it is kept in
+ * sync with the like button displayed in the page footer (see likeMenu.js). This wiki is single-language, so the
+ * labels are written directly in Chinese (see also the login.vm customization). The messages needed to update the
+ * footer button come from the Like extension translations, so the existing footer behavior is preserved.
+ *#
+#macro(displayFavoriteButton)
+  #if ($services.like.isLiked($doc))
+    #set ($favoriteIsLiked = true)
+    #set ($favoriteIcon = 'fa-star text-warning')
+    #set ($favoriteLabel = '已收藏')
+    #set ($favoriteHint = '取消收藏')
+  #else
+    #set ($favoriteIsLiked = false)
+    #set ($favoriteIcon = 'fa-star-o')
+    #set ($favoriteLabel = '收藏')
+    #set ($favoriteHint = '收藏此页面')
+  #end
+  ## The icon theme has no "empty star" icon, so we use the Font Awesome classes directly, as the Watch button does.
+  #set ($discard = $xwiki.jsfx.use('likeMenu.js'))
+  ## Messages used by likeMenu.js to keep the page footer in sync. The count is replaced by the new value.
+  #set ($favoriteCountPlaceholder = '__COUNT__')
+  #set ($favoriteFooterCountZero = $services.localization.render('like.likers.link.zero', [$favoriteCountPlaceholder]))
+  #set ($favoriteFooterCountOne = $services.localization.render('like.likers.link.one', [$favoriteCountPlaceholder]))
+  #set ($favoriteFooterCountMany = $services.localization.render('like.likers.link.many', [$favoriteCountPlaceholder]))
+  #set ($favoriteFooterCountTitle = $services.localization.render('like.likers.link.title', [$favoriteCountPlaceholder]))
+  #set ($favoriteEndpoint = $xwiki.getURL($services.model.resolveDocument('XWiki.Like.LikeUIX'), 'get'))
+  <li class="btn-group" id="tmFavorite">
+    <button type="button" class="btn btn-default like-menu-button" id="tmFavoriteButton"
+      data-liked="$!favoriteIsLiked"
+      aria-pressed="$!favoriteIsLiked"
+      title="$escapetool.xml($favoriteHint)"
+      aria-label="$escapetool.xml($favoriteHint)"
+      data-endpoint="$escapetool.xml($favoriteEndpoint)"
+      data-document="$escapetool.xml($services.model.serialize($doc.documentReference, 'default'))"
+      data-form-token="$escapetool.xml($services.csrf.token)"
+      data-label-like="收藏"
+      data-label-unlike="已收藏"
+      data-hint-like="收藏此页面"
+      data-hint-unlike="取消收藏"
+      data-success-like="已收藏此页面"
+      data-success-unlike="已取消收藏"
+      data-error="收藏操作失败，请重试"
+      data-footer-hint-like="$escapetool.xml($services.localization.render('like.toggle.hint.like'))"
+      data-footer-hint-unlike="$escapetool.xml($services.localization.render('like.toggle.hint.unlike'))"
+      data-footer-count-zero="$escapetool.xml($favoriteFooterCountZero)"
+      data-footer-count-one="$escapetool.xml($favoriteFooterCountOne)"
+      data-footer-count-many="$escapetool.xml($favoriteFooterCountMany)"
+      data-footer-count-title="$escapetool.xml($favoriteFooterCountTitle)">
+      <span class="like-menu-icon fa $favoriteIcon" aria-hidden="true"></span>
+      <span class="like-menu-label">$favoriteLabel</span>
+    </button>
+  </li>
 #end
 
 #**
