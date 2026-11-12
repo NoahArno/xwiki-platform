@@ -39,6 +39,12 @@ define('xwiki-realtime-wysiwyg-patches', [
      */
     constructor(editor) {
       this._editor = editor;
+      // Cached serialization of the edited content. Serializing the editor content (CKEditor#getData + DOMParser +
+      // HyperJSON.fromDOM + JSONSortify) is expensive for large pages (tens of milliseconds), and the realtime
+      // synchronization pipeline reads the content several times for each remote change. The cache is invalidated
+      // whenever the editor content changes (locally or remotely), so it can safely be reused for read-only
+      // operations (comparisons, merges, undo history snapshots).
+      this._hyperJSONCache = null;
       this._filters = [
         change => {
           // Reject any change made directly to the root node (i.e. the editor content wrapper) because it may break the
@@ -184,27 +190,60 @@ define('xwiki-realtime-wysiwyg-patches', [
 
     _updateRangeBoundaryOnNodeReplaced(boundary, diff) {
       const boundaryParentPath = boundary.slice(0, -1).join('/');
-      // Check if the change target is an ancestor of the boundary.
-      if (boundaryParentPath.startsWith(diff.route.join('/'))) {
-        if (diff.action === 'modifyTextElement') {
-          // The boundary is inside the modified text node. We have to invalidate the selection if there are changes
-          // before the boundary offset because those changes can be the result of splitting the text node (e.g. in
-          // order to apply formatting to a part of the text), in which case we can't preserve the selection by using
-          // the diff (the result wouldn't preserve the user intent).
-          const ops = ChainPad.Diff.diff(diff.oldValue, diff.newValue);
-          const minOffset = Math.min(...ops.map(op => op.offset));
-          if (boundary.at(-1) > minOffset) {
+      const changePath = diff.route.join('/');
+      if (diff.action === 'modifyTextElement') {
+        // The boundary is inside the modified text node. Shift the boundary offset according to the text change
+        // instead of invalidating the selection. The previous implementation invalidated the selection whenever the
+        // remote change touched the text node before the caret, which happens for almost every remote edit when
+        // multiple users type in the same paragraph. Invalidating the path-based selection forces the fallback to the
+        // text-based selection, which is very expensive on large pages (it iterates the whole edited content and
+        // computes a text diff). We only invalidate when the caret is inside the text that was removed / replaced,
+        // because in that case there's no obvious position to preserve.
+        if (boundaryParentPath === changePath) {
+          const newOffset = this._getUpdatedTextOffset(boundary.at(-1), diff.oldValue, diff.newValue);
+          if (newOffset === null) {
             return null;
           }
-        } else {
-          // The boundary is inside the replaced node, so we invalidate the selection. We can't simply place the
-          // boundary before the replaced node because that might not be a valid caret position (even if we can
-          // technically place the caret there, the browser might not display the caret and might ignore the typed
-          // text until the user clicks somewhere else in the content).
-          return null;
+          boundary[boundary.length - 1] = newOffset;
         }
+      } else if (boundaryParentPath.startsWith(changePath)) {
+        // The boundary is inside the replaced node, so we invalidate the selection. We can't simply place the
+        // boundary before the replaced node because that might not be a valid caret position (even if we can
+        // technically place the caret there, the browser might not display the caret and might ignore the typed
+        // text until the user clicks somewhere else in the content).
+        return null;
       }
       return boundary;
+    }
+
+    /**
+     * Update a text offset after the content of the text node changed, so that it points to the same logical position.
+     *
+     * @param {number} offset the offset before the text change
+     * @param {string} oldValue the old text
+     * @param {string} newValue the new text
+     * @returns {number} the updated offset, or {@code null} if the offset is inside the removed / replaced text
+     */
+    _getUpdatedTextOffset(offset, oldValue, newValue) {
+      let newOffset = offset;
+      for (const op of ChainPad.Diff.diff(oldValue, newValue)) {
+        const opEnd = op.offset + op.toRemove;
+        if (opEnd < newOffset || (opEnd === newOffset && op.toRemove > 0)) {
+          // The change is entirely before the boundary, so shift the boundary with the text.
+          newOffset += op.toInsert.length - op.toRemove;
+        } else if (op.offset < newOffset) {
+          // The boundary is inside the removed / replaced text, so we can't know where to place the caret.
+          return null;
+        } else {
+          // The change is after the boundary (or an insertion exactly at the boundary, in which case we keep the caret
+          // before the inserted text). The operations are sorted, so we can stop here.
+          break;
+        }
+      }
+      // The offset can be outside the new text node if the DOM patch doesn't exactly match the text diff (e.g. because
+      // the editor normalized the text node in the meantime). Clamp it to avoid an IndexSizeError when restoring the
+      // selection.
+      return Math.min(Math.max(newOffset, 0), newValue.length);
     }
 
     _updateRangeBoundaryOnGroupRelocated(boundary, diff) {
@@ -250,15 +289,42 @@ define('xwiki-realtime-wysiwyg-patches', [
     }
 
     /**
+     * Invalidate the cached serialization of the edited content. Must be called whenever the content of the editor
+     * changes (including when a remote change is applied, and when the selection markers are added / removed).
+     */
+    invalidateCache() {
+      this._hyperJSONCache = null;
+    }
+
+    /**
+     * Cache the given serialization of the edited content. This is useful after applying a remote change, when the
+     * content is known without having to serialize the DOM again.
+     *
+     * @param {string} hyperJSON the HyperJSON serialization of the current editor content
+     */
+    setCachedHyperJSON(hyperJSON) {
+      this._hyperJSONCache = typeof hyperJSON === 'string' ? hyperJSON : null;
+    }
+
+    /**
+     * @param {Object} [options] the options
+     * @param {boolean} [options.force=false] {@code true} to bypass the cache and serialize the content again; the
+     *   fresh value is not stored in the cache (use {@link #setCachedHyperJSON} for that)
      * @returns {string} the HyperJSON serialization of the synchronized editor content
      */
-    getHyperJSON() {
+    getHyperJSON({force = false} = {}) {
+      if (!force && this._hyperJSONCache !== null) {
+        return this._hyperJSONCache;
+      }
       const html = this._editor.getOutputHTML();
       let contentWrapper = this._parseHTML(html);
       // HyperJSON doesn't support comments, so we have to convert them to custom HTML elements.
       contentWrapper = this._protectComments(contentWrapper);
-      const hyperJSON = HyperJSON.fromDOM(contentWrapper);
-      return JSONSortify(hyperJSON);
+      const hyperJSON = JSONSortify(HyperJSON.fromDOM(contentWrapper));
+      if (!force) {
+        this._hyperJSONCache = hyperJSON;
+      }
+      return hyperJSON;
     }
 
     /**
@@ -282,6 +348,9 @@ define('xwiki-realtime-wysiwyg-patches', [
       contentWrapper = this._restoreComments(contentWrapper);
       const inputHTML = contentWrapper.innerHTML;
       await this.setHTML(inputHTML, propagate);
+      // The applied content is not necessarily serialized exactly as the remote HyperJSON (the editor can normalize
+      // the DOM), so the caller has to cache the actual local content after the update (see #setCachedHyperJSON).
+      this.invalidateCache();
     }
 
     /**
@@ -291,10 +360,13 @@ define('xwiki-realtime-wysiwyg-patches', [
      * @param {boolean} propagate true when the new content should be propagated to coeditors
      */
     async setHTML(html, propagate) {
+      // The content is about to change, so any cached serialization is stale.
+      this.invalidateCache();
       const contentWrapper = this._editor.parseInputHTML(html);
       // Content update is asynchronous because it requires server-side rendering sometimes (e.g. when macro parameters
       // have changed).
       await this._updateContent(contentWrapper, propagate);
+      this.invalidateCache();
     }
 
     /**
@@ -379,7 +451,15 @@ define('xwiki-realtime-wysiwyg-patches', [
         return diffDOM._updatedNodes;
       }, propagate);
 
-      this._restoreSelection(selection);
+      // Restoring the selection is a DOM mutation. If the user started composing while the remote change was being
+      // applied (possible when the editor had to refresh macro output asynchronously), touching the selection would
+      // cancel the composition and commit the raw pinyin. Skip the restore in that case; the browser keeps the caret
+      // in the composition text, which is the position the user expects.
+      if (typeof this.isComposing !== 'function' || !this.isComposing()) {
+        this._restoreSelection(selection);
+      } else {
+        this.onSelectionRestoreSkipped?.();
+      }
     }
 
     /**
@@ -546,10 +626,11 @@ define('xwiki-realtime-wysiwyg-patches', [
     }
 
     _restoreRange(savedRange) {
-      const start = this._getRangeBoundary(savedRange.startContainer, savedRange.startOffset, savedRange.startBefore,
-        savedRange.startAfter);
-      const end = savedRange.collapsed ? start : this._getRangeBoundary(savedRange.endContainer, savedRange.endOffset,
-        savedRange.endBefore, savedRange.endAfter);
+      const start = this._clampRangeBoundary(this._getRangeBoundary(savedRange.startContainer, savedRange.startOffset,
+        savedRange.startBefore, savedRange.startAfter));
+      const end = savedRange.collapsed ? start : this._clampRangeBoundary(
+        this._getRangeBoundary(savedRange.endContainer, savedRange.endOffset, savedRange.endBefore,
+          savedRange.endAfter));
       if (start && end) {
         const range = this._editor.getContentWrapper().ownerDocument.createRange();
         range.reversed = savedRange.reversed;
@@ -557,6 +638,24 @@ define('xwiki-realtime-wysiwyg-patches', [
         range.setEnd(...end);
         return range;
       }
+    }
+
+    /**
+     * Clamp a range boundary to the valid offsets of its container. The path-based selection can become slightly out of
+     * sync with the DOM when the editor normalizes the content while a remote patch is applied; without this guard,
+     * applying the selection would throw an IndexSizeError and leave the editor without a caret.
+     *
+     * @param {Array} boundary a pair of [container, offset]
+     * @returns {Array} the clamped boundary
+     */
+    _clampRangeBoundary(boundary) {
+      if (!boundary) {
+        return boundary;
+      }
+      const [container, offset] = boundary;
+      const isTextNode = container.nodeType === Node.TEXT_NODE || container.nodeType === Node.COMMENT_NODE;
+      const maxOffset = isTextNode ? container.length : container.childNodes.length;
+      return [container, Math.min(Math.max(offset, 0), maxOffset)];
     }
 
     _getRangeBoundary(container, offset, beforeNode, afterNode) {

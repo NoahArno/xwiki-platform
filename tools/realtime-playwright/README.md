@@ -4,6 +4,56 @@
 
 脚本会为每个用户打开一个独立的浏览器上下文，分别登录账号，进入同一个编辑页面，持续输入唯一标记文本，可选地对表格单元格执行右键操作，并记录控制台、网络请求、WebSocket、输入耗时等诊断信息。运行结束后，它会检查所有用户输入的标记文本是否仍然能在页面中看到。
 
+## 亲自体验：后台多人协同 + 自己输入
+
+`experience-realtime.mjs` 会启动 N 个无头浏览器用户（默认 3 个），让它们登录同一个编辑页并在后台持续输入，
+模拟其他协作者。你自己用日常浏览器打开同一个编辑页输入，就能直接感受卡顿；人数、输入频率、中文组字都可调。
+
+```bash
+cd tools/realtime-playwright
+
+# 方式一：直接给 OA SSO 密钥
+export XWIKI_OA_KEY='...'
+
+# 方式二：让脚本从本地 xwiki.cfg 读取 xwiki.authentication.oa.key
+# （把路径换成你自己的 Tomcat 部署路径）
+node experience-realtime.mjs --users 4 \
+  --xwiki-cfg /Users/noaharno/programer/software/xwiki/apache-tomcat-11.0.22/webapps/xwiki/WEB-INF/xwiki.cfg
+```
+
+> 需要 Node.js >= 20。本机默认 `node` 是 16 时，可以这样跑：
+> `PATH=/Users/noaharno/.nvm/versions/node/v22.23.4/bin:$PATH node experience-realtime.mjs ...`
+
+常用参数：
+
+- `--users 4`：后台人数，默认 3；
+- `--user-prefix PerfUser --start-user 1`：使用 `PerfUser1`、`PerfUser2`… 这些已存在的测试账号；
+- `--ime`：后台用“组字开始 → 插入中文 → 组字结束”的方式输入，更接近中文输入法；
+- `--min-pause 200 --max-pause 800`：每次输入之间的停顿范围，默认 400~1200ms；
+- `--url 'http://localhost:8080/xwiki/bin/edit/Sandbox/RealtimePerf?editor=wysiwyg'`：要体验的编辑页；
+- `--headed`：把后台浏览器显示出来（默认无头）；
+- `--auto-start --start-delay 5 --duration 30`：不按 Enter，自动开始并在 30 秒后停止（方便录屏/对比）。
+
+运行后脚本会打印页面地址，并等你按 Enter 才开始后台输入。请：
+
+1. 用**另一个账号**打开同一个编辑页（不要用后台账号）；
+2. 开始输入，感受卡顿；
+3. 回到终端按 Enter 启动后台输入；
+4. 按 `Ctrl+C` 停止，脚本会关闭所有后台会话。
+
+后台用户不会保存页面，但如果你自己在页面上点了保存，后台输入的内容也会被一起保存。建议只在
+`Sandbox` 下的测试页使用，不要在内网/生产正式页面上跑。
+
+如果目标页面提示“正在被其他人编辑”/无法进入，说明页面锁被占用。可以换一个干净测试页：
+
+```bash
+node experience-realtime.mjs --users 4 --ime \
+  --url 'http://localhost:8080/xwiki/bin/edit/Sandbox/RealtimeImeTest?editor=wysiwyg' \
+  --xwiki-cfg ...
+```
+
+`Sandbox/RealtimeImeTest` 是本次专门创建的纯文本测试页；也可以在原编辑 URL 后加 `&force=1` 强制进入。
+
 ## 准备
 
 ```bash

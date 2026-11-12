@@ -90,7 +90,9 @@ define('xwiki-realtime-wysiwyg-editHistory', [
     static _getHyperJSONWithSelection(patchedEditor) {
       SelectionUtils.markDOMSelection(patchedEditor._editor.getSelection());
       try {
-        let hyperJSON = patchedEditor.getHyperJSON();
+        // Don't use the cached content: the selection markers have just been added to the DOM and must be included in
+        // the serialized content (they are extracted and removed afterwards by unmarkHyperJSONSelection).
+        let hyperJSON = patchedEditor.getHyperJSON({force: true});
         // The attributes of the content wrapper (root) are ignored when getting the hyperJSON.
         hyperJSON = SelectionUtils.copyRootSelectionMarkers(patchedEditor._editor.getContentWrapper(), hyperJSON);
         return SelectionUtils.unmarkHyperJSONSelection(hyperJSON);

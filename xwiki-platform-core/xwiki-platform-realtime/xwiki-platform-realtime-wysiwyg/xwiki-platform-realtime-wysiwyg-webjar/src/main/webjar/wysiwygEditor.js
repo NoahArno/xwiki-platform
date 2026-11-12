@@ -52,6 +52,26 @@ define('xwiki-realtime-wysiwyg', [
     PAUSED: 3
   };
 
+  // The synchronized content can be large (tens or hundreds of KB). Logging it on every local / remote change is very
+  // expensive, both because the strings have to be copied and because REALTIME_DEBUG keeps all the logs in memory. This
+  // is especially visible with 3-4 coeditors, where the amount of logged content grows multiplicatively, and it ends up
+  // producing GC pauses and, in the long run, a lot of retained memory. Log only the content size by default; set
+  // `window.REALTIME_DEBUG.verbose = true` before joining the session to log the full content (useful when debugging).
+  function contentForLog(content) {
+    if (globalThis.REALTIME_DEBUG?.verbose || content.length <= 500) {
+      return content;
+    }
+    // Keep a small preview (enough to recognize the edit) and the total size, instead of copying the whole content.
+    return content.slice(0, 500) + `... [${content.length} characters]`;
+  }
+
+  function contentSummary(content) {
+    if (globalThis.REALTIME_DEBUG?.verbose) {
+      return {content};
+    }
+    return {length: content.length, preview: contentForLog(content).slice(0, 120)};
+  }
+
   class RealtimeEditor {
     constructor(editor, realtimeContext) {
       this._editor = editor;
@@ -59,6 +79,12 @@ define('xwiki-realtime-wysiwyg', [
 
       // The editor wrapper used to smoothly update (patch) the edited content without losing the caret position.
       this._patchedEditor = new Patches(editor);
+      // The patcher must not restore the selection while an IME composition is active: programmatic selection changes
+      // cancel the browser's composition and commit the raw pinyin (e.g. "dans" instead of "但是").
+      this._patchedEditor.isComposing = () => this._isComposing;
+      this._patchedEditor.onSelectionRestoreSkipped = () => {
+        this._connection.composition.selectionRestoreSkipped++;
+      };
 
       // The channel used to synchronize the edited content (notify others when you make a change and be notified when
       // others make changes).
@@ -73,7 +99,9 @@ define('xwiki-realtime-wysiwyg', [
       this._userDataChannel = realtimeContext.channels.userData;
 
       this._connection = {
-        status: ConnectionStatus.DISCONNECTED
+        status: ConnectionStatus.DISCONNECTED,
+        // Diagnostic counters for IME composition handling. Visible in the console debug log at composition end.
+        composition: {starts: 0, ends: 0, updates: 0, remoteDeferred: 0, selectionRestoreSkipped: 0}
       };
 
       // IME / composition handling. While the user is composing we pause the realtime sync so that an incoming remote
@@ -89,11 +117,11 @@ define('xwiki-realtime-wysiwyg', [
       // Short grace period after the last composition before the sync is resumed, so that a burst of IME commits
       // (one per word) results in a single reconciliation instead of one per word.
       this._compositionResume = null;
-      this._compositionResumeDelay = 250;
+      this._compositionResumeDelay = 500;
       // Safety net: a browser can abort a composition without firing `compositionend` (e.g. when the composed DOM
       // node is replaced, or when the composition is cancelled on focus loss), so never stay paused forever.
       this._compositionWatchdog = null;
-      this._compositionMaxDelay = 5000;
+      this._compositionMaxDelay = 15000;
 
       // Don't create the checkbox if we can't connect to the WebSocket service.
       if (realtimeContext.realtimeEnabled !== 0) {
@@ -186,7 +214,7 @@ define('xwiki-realtime-wysiwyg', [
         const {previous, current} = JSON.parse(sessionStorage.getItem(this._sessionStorageKey) || '{}');
         if (typeof previous === 'string' && typeof current === 'string') {
           // Rebase unsaved changes on top of the current content.
-          const next = this._patchedEditor.getHyperJSON();
+          const next = this._patchedEditor.getHyperJSON({force: true});
           if (next === current) {
             // It looks like our unsaved changes were saved in the end, so there's nothing to restore.
             return;
@@ -214,6 +242,10 @@ define('xwiki-realtime-wysiwyg', [
       this._connection.listeners = [
         // Listen to local changes and propagate them to the other users.
         this._editor.onChange(() => {
+          // The editor content changed, so the cached serialization is stale. Invalidating it here (before the
+          // debounced local change handling) makes sure that the next read (e.g. a remote change that arrives while
+          // the user is typing) doesn't use an outdated version of the content.
+          this._patchedEditor.invalidateCache();
           formActionInProgress = false;
           this._scheduleLocalChangeHandling();
         }),
@@ -294,7 +326,7 @@ define('xwiki-realtime-wysiwyg', [
               // We keep the last saved content as well in order to be able to perform a 3-way merge when the user joins
               // back the realtime collaboration session.
               previous: this._connection.lastSavedContent,
-              current: this._patchedEditor.getHyperJSON()
+              current: this._patchedEditor.getHyperJSON({force: true})
             }));
           }
         } else if (document.visibilityState == 'visible') {
@@ -325,6 +357,10 @@ define('xwiki-realtime-wysiwyg', [
       const compositionTarget = contentWrapper ? contentWrapper.ownerDocument : document;
 
       const onCompositionStart = () => {
+        this._connection.composition.starts++;
+        // The editor content is about to change without passing through the normal local change path, so don't keep
+        // a serialization that may become stale during the composition.
+        this._patchedEditor.invalidateCache();
         // The user is composing again: cancel a pending resume and stay paused.
         this._clearCompositionResume();
         if (!this._isComposing) {
@@ -340,19 +376,34 @@ define('xwiki-realtime-wysiwyg', [
         if (!this._isComposing) {
           return;
         }
+        this._connection.composition.ends++;
         // Resume only once the user has stopped composing for a short while. An IME commits once per word, so
         // resuming immediately would reconcile (and push) once per word, which is exactly the amplification that
         // makes typing lag grow with the number of editors. This grace period coalesces a burst of commits into a
-        // single reconciliation while keeping the composition itself protected the whole time.
+        // single reconciliation while keeping the composition itself protected the whole time. Use a longer grace
+        // period than the original 250ms because some IMEs fire compositionend between words / candidate selections.
         this._clearCompositionResume();
         this._compositionResume = setTimeout(this._endImeComposition.bind(this), this._compositionResumeDelay);
       };
 
+      const onCompositionUpdate = () => {
+        if (!this._isComposing) {
+          return;
+        }
+        this._connection.composition.updates++;
+        // Keep the composition protected as long as the IME keeps updating the composition string. This makes the
+        // safety net (for a missing compositionend) independent of how long the user takes to compose.
+        this._clearCompositionWatchdog();
+        this._compositionWatchdog = setTimeout(this._endImeComposition.bind(this), this._compositionMaxDelay);
+      };
+
       compositionTarget.addEventListener('compositionstart', onCompositionStart);
+      compositionTarget.addEventListener('compositionupdate', onCompositionUpdate);
       compositionTarget.addEventListener('compositionend', onCompositionEnd);
       this._connection.listeners.push({
         removeListener: () => {
           compositionTarget.removeEventListener('compositionstart', onCompositionStart);
+          compositionTarget.removeEventListener('compositionupdate', onCompositionUpdate);
           compositionTarget.removeEventListener('compositionend', onCompositionEnd);
           // Don't resume here: the session teardown path already handles the paused state (see _onAbort).
           this._isComposing = false;
@@ -390,6 +441,19 @@ define('xwiki-realtime-wysiwyg', [
       }
       this._isComposing = false;
       this._clearCompositionTimers();
+      // The composition changed the editor content outside the regular onChange path; force a fresh serialization.
+      this._patchedEditor.invalidateCache();
+      console.debug('IME composition ended: ', this._connection.composition);
+      // If a remote change was applied just before the composition ended, its edit history entry was postponed in
+      // order to avoid touching the DOM during the composition. Save it now, before reconciling.
+      if (this._connection.deferredRemoteHistory) {
+        this._connection.deferredRemoteHistory = false;
+        this._connection.editHistory?.saveState(/* local change */ false);
+      }
+      if (this._connection.deferredUserDataUpdate) {
+        this._connection.deferredUserDataUpdate = false;
+        this._onUserDataChange();
+      }
       this._resumeRealtimeSync();
     }
 
@@ -497,7 +561,7 @@ define('xwiki-realtime-wysiwyg', [
     async _createSaver(info) {
       // Remember the last saved content in order to be able to restore unsaved changes in case the user leaves the edit
       // mode or closes the browser tab / window without saving.
-      this._connection.lastSavedContent = this._patchedEditor.getHyperJSON() || '{}';
+      this._connection.lastSavedContent = this._patchedEditor.getHyperJSON({force: true}) || '{}';
       this._saver = await new Saver({
         // Edit form ID.
         formId: RealtimeEditor._getFormId(),
@@ -612,7 +676,8 @@ define('xwiki-realtime-wysiwyg', [
       return {
         // Start from the last known remote content, if we were previously connected, in order to force a merge if there
         // are local changes (otherwise the remote content may be overwritten by the local content).
-        initialState: this._connection.remoteContentBeforeDisconnect || this._patchedEditor.getHyperJSON() || '{}',
+        initialState: this._connection.remoteContentBeforeDisconnect ||
+          this._patchedEditor.getHyperJSON({force: true}) || '{}',
         websocketURL: this._realtimeContext.webSocketURL,
         userName: this._realtimeContext.user.sessionId,
         channel: this._channel,
@@ -746,9 +811,18 @@ define('xwiki-realtime-wysiwyg', [
       // ChainPad and the auto-saver (through saver.contentModifiedLocally); holding them back here is what made user
       // edits silently stop propagating and prevented the auto-save from ever running. What needs protection from
       // remote patches is the composition itself, and that is handled in _onRemote.
-      if (typeof localContent !== 'string') {
+      // The local content we're about to push can be the result of a 3-way merge (see _resumeRealtimeSync), in which
+      // case it is not yet reflected in the editor DOM. We can cache the serialization only when it was read from the
+      // editor, otherwise a subsequent remote update could be skipped as a no-op even though the editor DOM doesn't
+      // contain the merged content yet.
+      const fromEditor = typeof localContent !== 'string';
+      if (fromEditor) {
         // Get the local content from the editor.
         localContent = this._getLocalContent();
+        // This is the actual editor content, so it's a valid cache.
+        this._patchedEditor.setCachedHyperJSON(localContent);
+      } else {
+        this._patchedEditor.invalidateCache();
       }
       let remoteContent = this._connection.chainpad.getUserDoc();
       if (localContent === remoteContent) {
@@ -756,15 +830,15 @@ define('xwiki-realtime-wysiwyg', [
         return;
       }
 
-      console.debug('Push local content: ' + localContent);
+      console.debug('Push local content: ' + contentForLog(localContent));
       this._connection.chainpad.contentUpdate(localContent);
       this._saver.contentModifiedLocally();
 
       remoteContent = this._connection.chainpad.getUserDoc();
       if (remoteContent !== localContent) {
         console.warn('Unexpected remote content after synchronization: ', {
-          expected: localContent,
-          actual: remoteContent,
+          expected: contentSummary(localContent),
+          actual: contentSummary(remoteContent),
           diff: ChainPad.Diff.diff(localContent, remoteContent)
         });
       }
@@ -781,10 +855,21 @@ define('xwiki-realtime-wysiwyg', [
         }
       }
 
-      return this._patchedEditor.getHyperJSON();
+      return this._patchedEditor.getHyperJSON({force: true});
     }
 
     async _onRemote(info) {
+      if (this._isComposing) {
+        // Never apply a remote patch while the user is composing: replacing the text node or moving the selection
+        // cancels the composition and commits the raw pinyin. Make sure the sync stays paused; the composition end
+        // handler will resume it and apply the latest remote content through the 3-way merge.
+        if (this._connection.status === ConnectionStatus.CONNECTED) {
+          this._pauseRealtimeSync();
+        }
+        this._connection.composition.remoteDeferred++;
+        this._connection.deferredRemote = true;
+        return;
+      }
       if (this._connection.status !== ConnectionStatus.CONNECTED) {
         return;
       }
@@ -798,30 +883,57 @@ define('xwiki-realtime-wysiwyg', [
 
       try {
         let remoteContent = info.realtime.getUserDoc();
-        console.debug("Received remote content: " + remoteContent);
+        console.debug("Received remote content: " + contentForLog(remoteContent));
 
         // Build a DOM from HyperJSON, diff and patch the editor, then wait for the widgets to be ready (in case they
         // had to be reloaded, e.g. rendering macros have to be rendered server-side).
         await this._patchedEditor.setHyperJSON(remoteContent);
-        this._connection.editHistory?.saveState(/* local change */ false);
-
-        const localContent = this._patchedEditor.getHyperJSON();
-        if (localContent !== remoteContent) {
-          console.warn("Unexpected local content after synchronization: ", {
-            expected: remoteContent,
-            actual: localContent,
-            diff: ChainPad.Diff.diff(remoteContent, localContent),
-          });
-        }
-
-        // User data is synchronized through a different channel than the edited content, which means that user data
-        // updates can be received before content updates. We can't update the user caret indicators if the content is
-        // not yet synchronized because the target elements might be missing. For this reason we trigger a user data
-        // update after receiving a remote content update. This, in turn, will trigger a UI update only if the user data
-        // actually changed since the last UI update.
-        this._onUserDataChange();
+        this._afterRemoteApplied(remoteContent);
       } finally {
         await this._resumeRealtimeSync();
+      }
+    }
+
+    _afterRemoteApplied(remoteContent) {
+      // Saving the remote change in the edit history also serializes the content, so reuse the result instead of
+      // serializing the (possibly large) content a second time. Without the edit history we have to serialize the
+      // content ourselves in order to detect any difference between what the editor actually contains and the remote
+      // content (the editor can normalize the DOM). If the composition started while the remote change was being
+      // applied (e.g. during the asynchronous macro refresh), postpone the history update to avoid touching the DOM
+      // selection markers while composing.
+      let localContent;
+      if (this._isComposing) {
+        this._connection.deferredRemoteHistory = true;
+        localContent = this._patchedEditor.getHyperJSON({force: true});
+      } else {
+        localContent = this._connection.editHistory?.saveState(/* local change */ false) ||
+          this._patchedEditor.getHyperJSON({force: true});
+      }
+      // The content of the editor is now in sync with the remote content, so cache the serialization for the
+      // operations that follow (e.g. resuming the realtime sync).
+      if (this._isComposing) {
+        // The composition text can still change after this point; don't cache a serialization that may become stale.
+        this._patchedEditor.invalidateCache();
+      } else {
+        this._patchedEditor.setCachedHyperJSON(localContent);
+      }
+      if (localContent !== remoteContent) {
+        console.warn("Unexpected local content after synchronization: ", {
+          expected: contentSummary(remoteContent),
+          actual: contentSummary(localContent),
+          diff: ChainPad.Diff.diff(remoteContent, localContent),
+        });
+      }
+
+      // User data is synchronized through a different channel than the edited content, which means that user data
+      // updates can be received before content updates. We can't update the user caret indicators if the content is
+      // not yet synchronized because the target elements might be missing. For this reason we trigger a user data
+      // update after receiving a remote content update. This, in turn, will trigger a UI update only if the user data
+      // actually changed since the last UI update. Skip it while composing to avoid any unnecessary DOM churn.
+      if (!this._isComposing) {
+        this._onUserDataChange();
+      } else {
+        this._connection.deferredUserDataUpdate = true;
       }
     }
 
@@ -847,7 +959,7 @@ define('xwiki-realtime-wysiwyg', [
       await this._updateChannels();
       if (this._channel === oldChannel) {
         // The Netflux channel used before the WebSocket connection closed is still available so we can still use it.
-        callback(this._channel, this._patchedEditor.getHyperJSON());
+        callback(this._channel, this._patchedEditor.getHyperJSON({force: true}));
       } else {
         // The Netflux channels used before the WebSocket connection closed are not available anymore so we have to
         // abort the current realtime session and then rejoin using the new channels.
@@ -921,6 +1033,7 @@ define('xwiki-realtime-wysiwyg', [
       // Cleanup the connection data and prepare for the case the user decides to rejoin the realtime session.
       this._connection = {
         status: ConnectionStatus.DISCONNECTED,
+        composition: {starts: 0, ends: 0, updates: 0, remoteDeferred: 0, selectionRestoreSkipped: 0},
         remoteContentBeforeDisconnect: this._connection.remoteContentBeforeDisconnect
       };
     }
@@ -936,6 +1049,12 @@ define('xwiki-realtime-wysiwyg', [
 
     async _resumeRealtimeSync() {
       if (this._connection.status === ConnectionStatus.PAUSED && --this._connection.pauseDepth === 0) {
+        if (this._isComposing) {
+          // A deferred resume (e.g. the editor unlock handler) must not re-enable the realtime sync while the user is
+          // composing. Keep one pause in place; _endImeComposition() will resume it.
+          this._connection.pauseDepth = 1;
+          return;
+        }
         this._setConnectionStatus(ConnectionStatus.CONNECTED);
         const remoteContentAfterPause = this._connection.chainpad.getUserDoc();
         const localContentAfterPause = this._patchedEditor.getHyperJSON();
@@ -955,9 +1074,9 @@ define('xwiki-realtime-wysiwyg', [
         } else if (localContentAfterPause !== remoteContentAfterPause) {
           // The local content and the remote content have diverged. We need a 3-way merge.
           console.debug('Performing 3-way merge: ', {
-            previous: this._connection.remoteContentBeforeDisconnect,
-            next: remoteContentAfterPause,
-            current: localContentAfterPause
+            previous: contentSummary(this._connection.remoteContentBeforeDisconnect),
+            next: contentSummary(remoteContentAfterPause),
+            current: contentSummary(localContentAfterPause)
           });
           this._onLocal(this._merge(this._connection.remoteContentBeforeDisconnect, remoteContentAfterPause,
             localContentAfterPause));
@@ -972,7 +1091,12 @@ define('xwiki-realtime-wysiwyg', [
       try {
         return Patches.merge(previous, next, current);
       } catch (error) {
-        console.debug('Failed to perform 3-way merge: ', {error, previous, next, current});
+        console.debug('Failed to perform 3-way merge: ', {
+          error,
+          previous: contentSummary(previous),
+          next: contentSummary(next),
+          current: contentSummary(current)
+        });
         this._connection.lastMergeFailed = true;
         // Keep the next version.
         return next;
@@ -1008,13 +1132,30 @@ define('xwiki-realtime-wysiwyg', [
     }  
   }
 
+  // Keep the debug log in memory for diagnostics, but bound it: the realtime synchronization can produce many log
+  // entries per second and some of them used to contain the whole edited content. Without a limit this grows into
+  // hundreds of MB during a long collaboration session, which causes GC pauses and makes the editor feel slow.
+  const MAX_DEBUG_LOG_ENTRIES = 1000;
+  const MAX_DEBUG_LOG_STRING_LENGTH = 2000;
+  const truncateLogArgument = value => {
+    if (typeof value !== 'string' || value.length <= MAX_DEBUG_LOG_STRING_LENGTH) {
+      return value;
+    }
+    return value.slice(0, MAX_DEBUG_LOG_STRING_LENGTH) + `... [${value.length} characters]`;
+  };
+
   globalThis.REALTIME_DEBUG = globalThis.REALTIME_DEBUG || {};
+  globalThis.REALTIME_DEBUG.verbose = globalThis.REALTIME_DEBUG.verbose || false;
   globalThis.REALTIME_DEBUG.logs = [];
   ['debug', 'error', 'info', 'log', 'trace', 'warn'].forEach(level => {
     const original = console[level];
     console[level] = function (...args) {
       original(...args);
-      globalThis.REALTIME_DEBUG.logs.push([level, ...args]);
+      const logs = globalThis.REALTIME_DEBUG.logs;
+      logs.push([level, ...args.map(truncateLogArgument)]);
+      if (logs.length > MAX_DEBUG_LOG_ENTRIES) {
+        logs.splice(0, logs.length - MAX_DEBUG_LOG_ENTRIES);
+      }
     };
   });
 
