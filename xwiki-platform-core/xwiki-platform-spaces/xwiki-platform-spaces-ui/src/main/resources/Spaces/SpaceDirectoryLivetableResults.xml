@@ -30,9 +30,9 @@
   <parent>Spaces.WebHome</parent>
   <author>xwiki:XWiki.Admin</author>
   <contentAuthor>xwiki:XWiki.Admin</contentAuthor>
-  <version>2.1</version>
+  <version>1.1</version>
   <title>SpaceDirectoryLivetableResults</title>
-  <comment>空间目录性能优化：去掉每空间一次文档加载的 N+1，SQL 固定 2 条；按 scope 过滤；修复排序</comment>
+  <comment/>
   <minorEdit>false</minorEdit>
   <syntaxId>xwiki/2.1</syntaxId>
   <hidden>true</hidden>

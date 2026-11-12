@@ -30,9 +30,9 @@
   <parent>Main.WebHome</parent>
   <author>xwiki:XWiki.Admin</author>
   <contentAuthor>xwiki:XWiki.Admin</contentAuthor>
-  <version>2.1</version>
+  <version>1.1</version>
   <title>Space Directory</title>
-  <comment>空间目录：默认只展示公共空间，增加个人空间切换</comment>
+  <comment/>
   <minorEdit>false</minorEdit>
   <syntaxId>xwiki/2.1</syntaxId>
   <hidden>true</hidden>
