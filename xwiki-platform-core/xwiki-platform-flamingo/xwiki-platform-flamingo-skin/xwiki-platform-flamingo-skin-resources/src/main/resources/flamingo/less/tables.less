@@ -103,3 +103,33 @@
     border: 0;
   }
 }
+
+/* -----------------------------
+ Draw a full border around the content table cells.
+ --
+ The Flamingo skin makes all the tables extend the Bootstrap ".table" class (see general.less), and Bootstrap only draws
+ a border between the table rows. As a consequence, the tables inside the wiki content look like they only have
+ horizontal lines, with no vertical borders, which is quite different from what Confluence or Microsoft Word produce by
+ default.
+
+ The "#xwikicontent" selector covers the view mode, while the ".cke_editable" selector covers the WYSIWYG editor: the
+ editor loads the skin style sheets inside its editing area (see CKEditor.ContentSheet) and the editing area is marked
+ with this class.
+
+ The live tables and the responsive tables are excluded because they provide their own borders and layout.
+*/
+#xwikicontent,
+.cke_editable {
+  table:not(.xwiki-livetable-display):not(.responsive-table) {
+    border-collapse: collapse;
+
+    > thead > tr > th,
+    > thead > tr > td,
+    > tbody > tr > th,
+    > tbody > tr > td,
+    > tfoot > tr > th,
+    > tfoot > tr > td {
+      border: 1px solid @table-border-color;
+    }
+  }
+}
