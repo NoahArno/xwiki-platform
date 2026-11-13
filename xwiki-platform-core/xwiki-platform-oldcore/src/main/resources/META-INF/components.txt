@@ -182,6 +182,7 @@ com.xpn.xwiki.objects.meta.TextAreaMetaClass
 com.xpn.xwiki.objects.meta.UsersMetaClass
 com.xpn.xwiki.objects.meta.TimezoneMetaClass
 com.xpn.xwiki.pdf.impl.PDFResourceResolver
+com.xpn.xwiki.script.homepage.UserHomePageScriptService
 com.xpn.xwiki.script.parentchild.ParentChildScriptService
 com.xpn.xwiki.store.XWikiCacheStore
 com.xpn.xwiki.store.hibernate.DefaultHibernateSessionFactory

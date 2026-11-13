@@ -1,0 +1,104 @@
+<?xml version="1.1" encoding="UTF-8"?>
+
+<xwikidoc version="1.5" reference="HomePage.Settings" locale="">
+  <web>HomePage</web>
+  <name>Settings</name>
+  <language/>
+  <defaultLanguage/>
+  <translation>0</translation>
+  <creator>xwiki:XWiki.Admin</creator>
+  <parent>HomePage.WebHome</parent>
+  <author>xwiki:XWiki.Admin</author>
+  <contentAuthor>xwiki:XWiki.Admin</contentAuthor>
+  <version>1.1</version>
+  <title>默认首页设置</title>
+  <comment/>
+  <minorEdit>false</minorEdit>
+  <syntaxId>xwiki/2.1</syntaxId>
+  <hidden>false</hidden>
+  <content>{{velocity}}
+#if ($xcontext.action == 'view')
+#set ($isLoggedIn = "$!xcontext.userReference" != '')
+#if (!$isLoggedIn)
+{{warning}}请先登录后再设置默认首页。{{/warning}}
+#else
+#set ($userHomePage = "$!services.userhomepage.getHomePage()")
+#set ($formValue = "$!userHomePage")
+#if ("$!{request.page}" != '' &amp;&amp; $request.method != 'POST')
+#set ($formValue = "$!{request.page}")
+#end
+#set ($errorMessage = '')
+#set ($successMessage = '')
+#if ($request.method == 'POST')
+#if (!$services.csrf.isTokenValid("$!{request.form_token}"))
+#set ($errorMessage = '页面已过期，请刷新后重试。')
+#elseif ("$!{request.action}" == 'clear')
+#set ($userDoc = $xwiki.getDocument($xcontext.userReference))
+#set ($userObj = $userDoc.getObject('XWiki.XWikiUsers'))
+#if ($userObj)
+#set ($discard = $userObj.set('defaultHomePage', ''))
+#set ($discard = $userDoc.saveAsAuthor('清除默认首页'))
+#set ($userHomePage = '')
+#set ($successMessage = '已清除默认首页设置。')
+#else
+#set ($errorMessage = '找不到你的用户资料页，请联系管理员。')
+#end
+#else
+#set ($errorMessage = "$!services.userhomepage.validate($request.page)")
+#if ("$!errorMessage" == '')
+#set ($newValue = $services.userhomepage.normalize($request.page))
+#set ($userDoc = $xwiki.getDocument($xcontext.userReference))
+#set ($userObj = $userDoc.getObject('XWiki.XWikiUsers'))
+#if ($userObj)
+#set ($discard = $userObj.set('defaultHomePage', $newValue))
+#set ($discard = $userDoc.saveAsAuthor('设置默认首页'))
+#set ($userHomePage = $newValue)
+#set ($successMessage = "已把默认首页设置为 $newValue。")
+#else
+#set ($errorMessage = '找不到你的用户资料页，请联系管理员。')
+#end
+#end
+#end
+#end
+{{html clean="false"}}
+&lt;div class="xform"&gt;
+#if ("$!errorMessage" != '')
+&lt;div class="box errormessage"&gt;$escapetool.xml($errorMessage)&lt;/div&gt;
+#end
+#if ("$!successMessage" != '')
+&lt;div class="box successmessage"&gt;$escapetool.xml($successMessage)&lt;/div&gt;
+#end
+&lt;dl&gt;
+&lt;dt&gt;当前设置&lt;/dt&gt;
+&lt;dd&gt;#if ("$!userHomePage" != '')$escapetool.xml($userHomePage)#else&lt;span class="text-muted"&gt;未设置&lt;/span&gt;#end&lt;/dd&gt;
+&lt;dt&gt;实际生效&lt;/dt&gt;
+#set ($effective = "$!services.userhomepage.getEffectiveHomePage()")
+&lt;dd&gt;#if ("$!effective" != '')$escapetool.xml($effective)#else&lt;span class="text-muted"&gt;站点默认首页&lt;/span&gt;#end&lt;/dd&gt;
+&lt;/dl&gt;
+&lt;form method="post" action="$doc.getURL('view')" class="xform"&gt;
+&lt;input type="hidden" name="form_token" value="$services.csrf.token" /&gt;
+&lt;dl&gt;
+&lt;dt&gt;&lt;label for="homePage"&gt;默认首页&lt;/label&gt;&lt;/dt&gt;
+&lt;dd&gt;
+&lt;input type="text" id="homePage" name="page" class="suggestDocuments" size="40" value="$!escapetool.xml($formValue)" placeholder="例如 Sandbox.WebHome" /&gt;
+&lt;span class="xHint"&gt;填写一个页面后，每次打开 wiki 首页都会直接跳转到该页面。&lt;/span&gt;
+&lt;/dd&gt;
+&lt;/dl&gt;
+&lt;p&gt;
+&lt;button type="submit" class="btn btn-primary"&gt;保存&lt;/button&gt;
+#if ("$!userHomePage" != '')
+&lt;button type="submit" name="action" value="clear" class="btn btn-default"&gt;清除设置&lt;/button&gt;
+#end
+&lt;/p&gt;
+&lt;/form&gt;
+#set ($allowed = $services.userhomepage.getAllowedPages())
+#if (!$allowed.isEmpty())
+&lt;p class="xHint"&gt;可选页面：$escapetool.xml($stringtool.join($allowed, '、'))&lt;/p&gt;
+#end
+&lt;/div&gt;
+{{/html}}
+#end
+#end
+{{/velocity}}
+</content>
+</xwikidoc>

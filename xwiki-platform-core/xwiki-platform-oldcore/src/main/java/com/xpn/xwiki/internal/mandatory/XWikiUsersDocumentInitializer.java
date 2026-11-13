@@ -113,6 +113,7 @@ public class XWikiUsersDocumentInitializer extends AbstractMandatoryClassInitial
 
         xclass.addBooleanField("extensionConflictSetup", "Enable extension conflict setup", "yesno");
         xclass.addBooleanField("email_checked", "Email address verified");
+        xclass.addPageField("defaultHomePage", "Default Home Page", 30);
     }
 
     @Override

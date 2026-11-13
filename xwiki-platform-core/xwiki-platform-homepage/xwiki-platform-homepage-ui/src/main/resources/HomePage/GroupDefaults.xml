@@ -1,0 +1,22 @@
+<?xml version="1.1" encoding="UTF-8"?>
+
+<xwikidoc version="1.5" reference="HomePage.GroupDefaults" locale="">
+  <web>HomePage</web>
+  <name>GroupDefaults</name>
+  <language/>
+  <defaultLanguage/>
+  <translation>0</translation>
+  <creator>xwiki:XWiki.Admin</creator>
+  <parent>HomePage.WebHome</parent>
+  <author>xwiki:XWiki.Admin</author>
+  <contentAuthor>xwiki:XWiki.Admin</contentAuthor>
+  <version>1.1</version>
+  <title>默认首页组默认值</title>
+  <comment/>
+  <minorEdit>false</minorEdit>
+  <syntaxId>xwiki/2.1</syntaxId>
+  <hidden>true</hidden>
+  <content>## 按用户组设置默认首页，每行 "组=页面"，按文件顺序取第一个匹配的组。
+## 例如：XWiki.SalesGroup=Sales.WebHome
+</content>
+</xwikidoc>

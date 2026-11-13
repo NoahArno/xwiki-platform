@@ -288,6 +288,25 @@
       &lt;dl&gt;
         #displayField('displayHiddenDocuments', 'platform.core.profile.displayHiddenDocuments', '0')
       &lt;/dl&gt;
+      &lt;h2&gt;$escapetool.xml($services.localization.render('platform.core.profile.section.homePage'))&lt;/h2&gt;
+      &lt;dl&gt;
+        &lt;dt&gt;
+          &lt;label #if ($xcontext.action == 'edit')for="XWiki.XWikiUsers_0_defaultHomePage"#end&gt;$escapetool.xml(
+            $services.localization.render('platform.core.profile.defaultHomePage'))&lt;/label&gt;
+          &lt;span class="xHint"&gt;$escapetool.xml($services.localization.render(
+            'platform.core.profile.defaultHomePage.hint'))&lt;/span&gt;
+        &lt;/dt&gt;
+        &lt;dd data-user-property="defaultHomePage"&gt;
+          #if ($xcontext.action == 'edit')
+            $doc.display('defaultHomePage')
+          #elseif ("$!doc.getObject('XWiki.XWikiUsers').getValue('defaultHomePage')" != '')
+            $doc.display('defaultHomePage')
+          #else
+            &lt;span class="text-muted"&gt;$escapetool.xml($services.localization.render(
+              'platform.core.profile.defaultHomePage.empty'))&lt;/span&gt;
+          #end
+        &lt;/dd&gt;
+      &lt;/dl&gt;
       &lt;h2&gt;$escapetool.xml($services.localization.render('platform.core.profile.section.accessibilityPreferences'))&lt;/h2&gt;
       #set ($defaultLegacyValue = $xwiki.getXWikiPreference('accessibility'))
       &lt;dl&gt;

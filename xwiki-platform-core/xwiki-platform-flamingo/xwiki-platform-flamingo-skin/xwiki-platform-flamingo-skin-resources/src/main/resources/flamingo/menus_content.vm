@@ -486,6 +486,15 @@
       $xwiki.ssx.use('XWiki.SharePage')
     #end
     ##
+    ## SET AS MY HOME PAGE
+    ##
+    #if ("$!xcontext.userReference" != '')
+      #define ($setHomePage)
+        #submenuitem("$xwiki.getURL('HomePage.Settings', 'view', 'page=' + $escapetool.url($services.model.serialize($doc.documentReference, 'local')))" '设为我的首页' 'tmActionSetHomePage' '' 'home' $extraAttributes)
+      #end
+      #set ($discard = $staticExtensions.add( { 'content': $setHomePage, 'order': 112000}))
+    #end
+    ##
     ## COPY SHORT LINK
     ##
     #set ($shortLinkObject = $doc.getObject('XWiki.ShortLinkCodeClass'))

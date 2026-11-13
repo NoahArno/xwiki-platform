@@ -54,6 +54,20 @@ public class ViewAction extends XWikiAction
     }
 
     @Override
+    public boolean action(XWikiContext context) throws XWikiException
+    {
+        // Send the user to the home page she configured in her profile, if any. This is done before rendering so that
+        // the redirect is a clean 302 and no part of the home page is sent to the browser.
+        String userHomePageURL = UserHomePageHelper.getRedirectURL(context);
+        if (userHomePageURL != null) {
+            sendRedirect(context.getResponse(), userHomePageURL);
+            return false;
+        }
+
+        return super.action(context);
+    }
+
+    @Override
     public String render(XWikiContext context) throws XWikiException
     {
         try {

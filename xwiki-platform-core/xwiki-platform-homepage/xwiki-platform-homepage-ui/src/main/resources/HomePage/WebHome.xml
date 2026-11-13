@@ -1,0 +1,26 @@
+<?xml version="1.1" encoding="UTF-8"?>
+
+<xwikidoc version="1.5" reference="HomePage.WebHome" locale="">
+  <web>HomePage</web>
+  <name>WebHome</name>
+  <language/>
+  <defaultLanguage/>
+  <translation>0</translation>
+  <creator>xwiki:XWiki.Admin</creator>
+  <parent>Main.WebHome</parent>
+  <author>xwiki:XWiki.Admin</author>
+  <contentAuthor>xwiki:XWiki.Admin</contentAuthor>
+  <version>1.1</version>
+  <title>HomePage</title>
+  <comment/>
+  <minorEdit>false</minorEdit>
+  <syntaxId>xwiki/2.1</syntaxId>
+  <hidden>false</hidden>
+  <content>{{velocity}}
+= 默认首页 =
+* [[默认首页设置&gt;&gt;HomePage.Settings]]：选择你自己的默认首页
+* [[候选清单&gt;&gt;HomePage.HomePageConfig]]（管理员）：限制可选页面
+* [[组默认值&gt;&gt;HomePage.GroupDefaults]]（管理员）：按用户组设置默认首页
+{{/velocity}}
+</content>
+</xwikidoc>
