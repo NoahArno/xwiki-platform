@@ -161,6 +161,17 @@ require(['deferred!ckeditor', 'xwiki-suggestUsers', 'jquery', 'xwiki-meta'], fun
     return refId + '-' + randomId;
   };
 
+  /**
+   * Extract the XWiki user name (the employee id) from a compact user reference such as
+   * "XWiki.wx0001" or "xwiki:XWiki.wx0001". Only the space separator is removed, so user names
+   * containing dots are kept intact.
+   */
+  const getUserName = function (reference) {
+    const localReference = reference.substring(reference.lastIndexOf(':') + 1);
+    const spaceSeparator = localReference.indexOf('.');
+    return spaceSeparator &gt;= 0 ? localReference.substring(spaceSeparator + 1) : localReference;
+  };
+
   const search = function (text, callback) {
     const params = {
       'input': text,
@@ -170,6 +181,12 @@ require(['deferred!ckeditor', 'xwiki-suggestUsers', 'jquery', 'xwiki-meta'], fun
       const cct = users.map(function (x) {
         // insert an id because that's required by the mentions plugins.
         x.id = x.value;
+        // Display names are not unique, so always show the employee id as well to let the user pick
+        // the right one. When the name is empty the server falls back to the id: don't repeat it.
+        const userName = getUserName(x.id);
+        if (x.label !== userName) {
+          x.label = x.label + '（' + userName + '）';
+        }
         // Make sure to display the icon avatar or the image one.
         if (x.icon.cssClass) {
           x.imgClass = "hidden";
