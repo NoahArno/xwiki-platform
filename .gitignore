@@ -82,3 +82,7 @@ node_modules/
 .tmp
 tmp
 .pnpm-store
+
+# Local deployment build artifacts
+/deploy-*/
+/deploy-*.zip

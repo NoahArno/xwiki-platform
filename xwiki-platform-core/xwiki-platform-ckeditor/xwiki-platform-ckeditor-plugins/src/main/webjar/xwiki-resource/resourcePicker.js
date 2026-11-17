@@ -247,6 +247,11 @@ define('resourcePicker', [
   };
 
   var selectResourceReference = function(resourcePicker, resourceReference) {
+    // Keep the original (hidden) resource reference input in sync with the selected resource. Changing the resource
+    // type (e.g. when the link dialog sets the resource reference of an existing attachment link) clears this input
+    // through #clearOrRestoreSelectedReference, and the reference would be lost when a resource displayer is used
+    // (because in that case the reference is not stored in the resource picker input either).
+    resourcePicker.prev('input').val((resourceReference.type || '') + ':' + (resourceReference.reference || ''));
     var resourceReferenceInput = resourcePicker.find('.resourceReference');
     var resourceDisplayContainer = resourcePicker.find('.resourceDisplay');
     var displayer = $resource.displayers[resourceReference.type];

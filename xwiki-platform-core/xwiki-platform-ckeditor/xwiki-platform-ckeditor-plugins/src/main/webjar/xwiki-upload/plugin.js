@@ -91,11 +91,24 @@
         }
       });
 
-      // Browses uses 'image.png', or a localized form (e.g., 'graphik.png' in German Firefox) as file name when pasting
-      // images, instead of leaving the file name empty, and this prevents us from using the configured default file
-      // name. Keeping the same name would override again and again the same attachment, which is problematic when more
-      // than one image is pasted to the same page. Instead, we replace the filename by a timestamp and a random number.
+      // Browsers use a generic file name (e.g., 'image.png', or a localized form such as 'graphik.png') for images
+      // taken from the clipboard or copied from a web page, instead of leaving the file name empty. Keeping the same
+      // generic name would override again and again the same attachment, which is problematic when more than one image
+      // is pasted to the same page. Instead, we replace such generic file names by a timestamp and a random number.
       // For instance, 'image.png' becomes '1684887709-691.png'. See https://github.com/ckeditor/ckeditor-dev/issues/664
+      // Note that we keep the original file name when it is meaningful (e.g., when the user copies a file from the
+      // file system), because it is used as the default link label.
+      var genericPastedFileNames = [
+        'image', 'graphik', 'bild', 'imagem', 'immagine', 'imagen', 'obraz', '画像', '이미지', '图片', '图像', '截图',
+        'screenshot', 'untitled', '无标题'
+      ];
+      var isGenericFileName = function (fileName) {
+        if (!fileName) {
+          return true;
+        }
+        var baseName = fileName.replace(/\.[^.]*$/, '');
+        return genericPastedFileNames.indexOf(baseName.toLowerCase()) >= 0;
+      };
       var oldCreate = editor.uploadRepository.create;
       
       // duringPaste is set to true on beforePaste and to false on afterPaste.
@@ -112,17 +125,22 @@
         duringPaste = false;
       });
 
-      editor.uploadRepository.create = function (file, name) {
-        // Update the filename only when the file is pasted, otherwise use the provided filename.
-        if (duringPaste) {
+      editor.uploadRepository.create = function (file, name, loaderType) {
+        // CKEditor doesn't always pass the file name (e.g. when pasting or dropping a file), in which case it falls
+        // back on the name of the uploaded file. We need the same fallback here in order to be able to tell whether
+        // the pasted file has a generic name or not.
+        const fileName = name || (typeof file === 'string' ? '' : file && file.name) || '';
+        // Generate a unique filename only when the file is pasted with a generic name, otherwise use the provided
+        // filename (which is used as the default link label and as the attachment name).
+        if (duringPaste && isGenericFileName(fileName)) {
           const extension = getFileType(file);
           const timestamp = Date.now();
           const min = 100;
           const max = 999;
           const random = Math.floor(Math.random() * (max - min + 1)) + min;
-          name = `${timestamp}-${random}.${extension}`;
+          name = extension ? `${timestamp}-${random}.${extension}` : `${timestamp}-${random}`;
         }
-        return oldCreate.call(this, file, name);
+        return oldCreate.call(this, file, name, loaderType);
       };
     },
 
