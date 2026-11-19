@@ -1,0 +1,171 @@
+<?xml version="1.1" encoding="UTF-8"?>
+
+<!--
+ * See the NOTICE file distributed with this work for additional
+ * information regarding copyright ownership.
+ *
+ * This is free software; you can redistribute it and/or modify it
+ * under the terms of the GNU Lesser General Public License as
+ * published by the Free Software Foundation; either version 2.1 of
+ * the License, or (at your option) any later version.
+ *
+ * This software is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+ * Lesser General Public License for more details.
+ *
+ * You should have received a copy of the GNU Lesser General Public
+ * License along with this software; if not, write to the Free
+ * Software Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA
+ * 02110-1301 USA, or see the FSF site: http://www.fsf.org.
+-->
+
+<xwikidoc version="1.1">
+  <web>Panels</web>
+  <name>MyRecent</name>
+  <language/>
+  <defaultLanguage/>
+  <translation>0</translation>
+  <creator>xwiki:XWiki.Admin</creator>
+  <parent>Panels.WebHome</parent>
+  <author>xwiki:XWiki.Admin</author>
+  <contentAuthor>xwiki:XWiki.Admin</contentAuthor>
+  <version>1.1</version>
+  <title>我的最近</title>
+  <comment/>
+  <minorEdit>false</minorEdit>
+  <syntaxId>xwiki/2.1</syntaxId>
+  <hidden>true</hidden>
+  <content/>
+  <object>
+    <name>Panels.MyRecent</name>
+    <number>0</number>
+    <className>Panels.PanelClass</className>
+    <guid>e0d5a0d7-1c2e-4b57-9a4e-5c1f4c3b8a11</guid>
+    <class>
+      <name>Panels.PanelClass</name>
+      <customClass/>
+      <customMapping/>
+      <defaultViewSheet/>
+      <defaultEditSheet/>
+      <defaultWeb/>
+      <nameField/>
+      <validationScript/>
+      <category>
+        <cache>0</cache>
+        <disabled>0</disabled>
+        <displayType>select</displayType>
+        <multiSelect>0</multiSelect>
+        <name>category</name>
+        <number>5</number>
+        <prettyName>Category</prettyName>
+        <relationalStorage>0</relationalStorage>
+        <separator> </separator>
+        <separators> ,|</separators>
+        <size>1</size>
+        <unmodifiable>0</unmodifiable>
+        <values>Information|Navigation|Tools|Administration|Other</values>
+        <classType>com.xpn.xwiki.objects.classes.StaticListClass</classType>
+      </category>
+      <content>
+        <disabled>0</disabled>
+        <editor>Text</editor>
+        <name>content</name>
+        <number>4</number>
+        <prettyName>Content</prettyName>
+        <rows>25</rows>
+        <size>120</size>
+        <unmodifiable>0</unmodifiable>
+        <classType>com.xpn.xwiki.objects.classes.TextAreaClass</classType>
+      </content>
+      <description>
+        <disabled>0</disabled>
+        <editor>Text</editor>
+        <name>description</name>
+        <number>3</number>
+        <prettyName>Description</prettyName>
+        <rows>5</rows>
+        <size>40</size>
+        <unmodifiable>0</unmodifiable>
+        <classType>com.xpn.xwiki.objects.classes.TextAreaClass</classType>
+      </description>
+      <name>
+        <disabled>0</disabled>
+        <name>name</name>
+        <number>1</number>
+        <prettyName>Name</prettyName>
+        <size>40</size>
+        <unmodifiable>0</unmodifiable>
+        <classType>com.xpn.xwiki.objects.classes.StringClass</classType>
+      </name>
+      <type>
+        <cache>0</cache>
+        <disabled>0</disabled>
+        <displayType>select</displayType>
+        <multiSelect>0</multiSelect>
+        <name>type</name>
+        <number>2</number>
+        <prettyName>Panel type</prettyName>
+        <relationalStorage>0</relationalStorage>
+        <separator> </separator>
+        <separators> ,|</separators>
+        <size>1</size>
+        <unmodifiable>0</unmodifiable>
+        <values>view|edit</values>
+        <classType>com.xpn.xwiki.objects.classes.StaticListClass</classType>
+      </type>
+    </class>
+    <property>
+      <category>Navigation</category>
+    </property>
+    <property>
+      <content>{{velocity}}
+#if ($xcontext.user &amp;&amp; !$xcontext.user.endsWith('XWiki.XWikiGuest'))
+#set ($visits = $services.userhistory.getRecentVisits(10))
+## doc.author is stored in its compact form (e.g. XWiki.Alice), which is also what $xcontext.user returns; we also
+## try the full form so that the query keeps working whatever the wiki layout is.
+#set ($authors = [$xcontext.user, $services.model.serialize($xcontext.userReference, 'compactwiki')])
+#set ($myEdits = $services.query.xwql('where doc.author in (:authors) order by doc.date desc').bindValue('authors', $authors).addFilter('hidden').setLimit(5).execute())
+#if (!$visits.isEmpty() || $myEdits.size() &gt; 0)
+#panelheader('我的最近')
+#if (!$visits.isEmpty())
+**最近访问**
+
+#foreach ($visit in $visits)
+#if ($xwiki.hasAccessLevel('view', $visit.documentName))
+#set ($visitedDoc = $xwiki.getDocument($visit.documentName))
+#if ($visitedDoc.isNew())
+* $escapetool.xml($visit.title)
+#else
+* {{html}}&lt;a href="$visitedDoc.getURL()"&gt;$escapetool.xml($visit.title)&lt;/a&gt;{{/html}}
+#end
+#end
+#end
+#end
+
+#if ($myEdits.size() &gt; 0)
+**我修改过**
+
+#foreach ($docName in $myEdits)
+#if ($xwiki.hasAccessLevel('view', $docName))
+#set ($editedDoc = $xwiki.getDocument($docName))
+* {{html}}&lt;a href="$editedDoc.getURL()"&gt;$escapetool.xml($editedDoc.plainTitle)&lt;/a&gt;{{/html}}
+#end
+#end
+#end
+#panelfooter()
+#end
+#end
+{{/velocity}}</content>
+    </property>
+    <property>
+      <description>最近访问过的页面，以及我修改过的页面。</description>
+    </property>
+    <property>
+      <name>我的最近</name>
+    </property>
+    <property>
+      <type>view</type>
+    </property>
+  </object>
+</xwikidoc>

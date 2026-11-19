@@ -1,0 +1,4 @@
+org.xwiki.userhistory.internal.DefaultUserHistoryManager
+org.xwiki.userhistory.internal.HibernateUserHistoryStore
+org.xwiki.userhistory.internal.UserHistoryEventListener
+org.xwiki.userhistory.script.UserHistoryScriptService
