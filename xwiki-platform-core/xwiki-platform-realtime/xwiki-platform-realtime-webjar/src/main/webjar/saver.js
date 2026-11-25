@@ -182,6 +182,16 @@ define('xwiki-realtime-saver', [
 
       const savingClientId = await this._getSavingClientId();
       if (savingClientId === this._getClientId()) {
+        // Give the editor a chance to synchronize its content with the realtime session before saving. Submitting a
+        // stale content (e.g. while the realtime sync is paused during an IME composition) would silently overwrite the
+        // changes made by the other collaborators.
+        if (await this._beforeSubmit(options) === false) {
+          this._state.saving = 0;
+          this._updateState(true, true);
+          // The content is not ready to be saved (e.g. the user is still composing). Try again later.
+          this._scheduleSave();
+          return;
+        }
         const savedUpdateCount = this._getUpdateCounts();
         debug("Saving ", savedUpdateCount);
 
@@ -240,6 +250,19 @@ define('xwiki-realtime-saver', [
 
     async _submit(options) {
       // Must be implemented by subclasses.
+    }
+
+    /**
+     * Give the editor a chance to prepare the content before it is submitted.
+     *
+     * @param {Object} options the save options
+     * @returns {Promise<boolean>} {@code false} to postpone the save
+     */
+    async _beforeSubmit(options) {
+      if (typeof this._config.beforeSubmit === 'function') {
+        return this._config.beforeSubmit(options);
+      }
+      return true;
     }
   }
 
@@ -484,19 +507,53 @@ define('xwiki-realtime-saver', [
         }
       }
       if (this._compareVersions(latestVersion, xwikiDocument.version) > 0) {
-        xwikiDocument.update({
-          version: latestVersion,
-          modified: Date.now(),
-          isNew: false
-        });
-        if (savedBy !== this._getClientId()) {
-          this._config.onCreateVersion({
-            number: latestVersion,
-            date: xwikiDocument.modified,
-            author: savedBy
-          });
+        if (!this._isContentInSync()) {
+          // Remember the latest version but don't tell the server that we have seen it yet. The editor content is not
+          // synchronized with the realtime document (e.g. the realtime sync is paused during an IME composition, or a
+          // 3-way merge failed), so submitting it with the latest previous version would make the server skip its merge
+          // conflict detection and silently overwrite the changes made by the other collaborators. The version is
+          // applied once the content is synchronized again (see refreshVersion).
+          this._pendingVersion = {number: latestVersion, author: savedBy};
+          return;
         }
+        this._pendingVersion = null;
+        this._applyVersion(latestVersion, savedBy);
       }
+    }
+
+    _isContentInSync() {
+      return typeof this._config.isContentInSync === 'function' ? this._config.isContentInSync() !== false : true;
+    }
+
+    _applyVersion(latestVersion, savedBy) {
+      xwikiDocument.update({
+        version: latestVersion,
+        modified: Date.now(),
+        isNew: false
+      });
+      if (savedBy !== this._getClientId()) {
+        this._config.onCreateVersion({
+          number: latestVersion,
+          date: xwikiDocument.modified,
+          author: savedBy
+        });
+      }
+    }
+
+    /**
+     * Apply the version that was received while the editor content was not synchronized with the realtime document.
+     */
+    refreshVersion() {
+      const pendingVersion = this._pendingVersion;
+      if (!pendingVersion || !this._isContentInSync()) {
+        return;
+      }
+      if (this._compareVersions(pendingVersion.number, xwikiDocument.version) <= 0) {
+        this._pendingVersion = null;
+        return;
+      }
+      this._pendingVersion = null;
+      this._applyVersion(pendingVersion.number, pendingVersion.author);
     }
 
     _notifyStatusChange() {

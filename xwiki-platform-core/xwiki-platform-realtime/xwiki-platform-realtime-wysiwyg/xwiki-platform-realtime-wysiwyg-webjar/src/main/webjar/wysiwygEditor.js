@@ -101,7 +101,14 @@ define('xwiki-realtime-wysiwyg', [
       this._connection = {
         status: ConnectionStatus.DISCONNECTED,
         // Diagnostic counters for IME composition handling. Visible in the console debug log at composition end.
-        composition: {starts: 0, ends: 0, updates: 0, remoteDeferred: 0, selectionRestoreSkipped: 0}
+        composition: {starts: 0, ends: 0, updates: 0, remoteDeferred: 0, selectionRestoreSkipped: 0},
+        // Set when a 3-way merge failed. The local content is then kept as is (without pushing it, to avoid deleting
+        // the remote changes) and the save relies on the server-side merge, which is why we must not advance the
+        // previous version in this case.
+        mergeFailed: false,
+        // The promise of the reconciliation that was triggered by the end of an IME composition, if any. The save flow
+        // waits for it before submitting the content.
+        pendingSync: null
       };
 
       // IME / composition handling. While the user is composing we pause the realtime sync so that an incoming remote
@@ -221,7 +228,12 @@ define('xwiki-realtime-wysiwyg', [
           }
           const merged = this._merge(previous, next, current);
           let failedToRestore = this._connection.lastMergeFailed;
-          this._patchedEditor.setHyperJSON(merged);
+          if (merged !== null) {
+            this._patchedEditor.setHyperJSON(merged);
+          } else {
+            // Keep the local content as is (the merge failure is reported below) and let the server merge on save.
+            failedToRestore = true;
+          }
           // Rebase the local unsaved changes on top of the remote content when connecting to the realtime session.
           this._connection.remoteContentBeforeDisconnect = previous;
           this.toBeConnected().then(() => {
@@ -454,13 +466,83 @@ define('xwiki-realtime-wysiwyg', [
         this._connection.deferredUserDataUpdate = false;
         this._onUserDataChange();
       }
-      this._resumeRealtimeSync();
+      this._trackPendingSync(this._resumeRealtimeSync());
+    }
+
+    /**
+     * Keep track of the (asynchronous) reconciliation triggered by the end of a composition, so that the save flow can
+     * wait for the editor content to be synchronized before submitting it.
+     *
+     * @param {Promise} promise the promise to track
+     * @returns {Promise} the given promise
+     */
+    _trackPendingSync(promise) {
+      if (promise && typeof promise.then === 'function') {
+        const tracked = promise.finally(() => {
+          if (this._connection.pendingSync === tracked) {
+            this._connection.pendingSync = null;
+          }
+        });
+        this._connection.pendingSync = tracked;
+        return tracked;
+      }
+      return promise;
+    }
+
+    async _awaitPendingSync() {
+      // A reconciliation may trigger another one (e.g. applying the remote content pauses / resumes the sync), so wait
+      // until there's nothing left to reconcile.
+      let promise = this._connection.pendingSync;
+      while (promise) {
+        try {
+          await promise;
+        } catch (e) {
+          console.error('Failed to wait for the realtime synchronization.', e);
+        }
+        promise = this._connection.pendingSync;
+      }
+    }
+
+    /**
+     * Wait for the user to finish the IME composition. Programmatically ending a composition would commit the raw
+     * pinyin (e.g. "dans" instead of "但是"), which is why we prefer to wait for the browser to commit the text.
+     *
+     * @param {number} timeout the maximum amount of time to wait, in milliseconds
+     * @returns {Promise<boolean>} {@code true} if the composition ended, {@code false} if it timed out
+     */
+    async _waitForCompositionEnd(timeout) {
+      const start = Date.now();
+      while (this._isComposing && Date.now() - start < timeout) {
+        await this._sleep(50);
+      }
+      return !this._isComposing;
+    }
+
+    _sleep(delay) {
+      return new Promise(resolve => {
+        setTimeout(resolve, delay);
+      });
     }
 
     async _flushUncommittedWork() {
-      // If a composition is still in progress, end it first so that the sync is resumed (and the committed text is
-      // pushed) before we flush and settle.
+      // Do not force the end of an active IME composition: it would commit and push the raw pinyin. Give the IME some
+      // time to commit the text naturally instead. The save flow (see _prepareForSubmit) waits longer and only forces
+      // the end of the composition when the user explicitly asked to save.
+      if (this._isComposing) {
+        const ended = await this._waitForCompositionEnd(1000);
+        if (!ended) {
+          return false;
+        }
+      }
+      // Do nothing while the content is known to be out of sync (e.g. after a failed 3-way merge): pushing the local
+      // content at this point would delete the changes made by the other collaborators.
+      if (this._connection.mergeFailed) {
+        return false;
+      }
+      // Resume the realtime sync (this applies the remote changes we deferred while paused) and wait for the
+      // reconciliation to complete before pushing anything.
       this._endImeComposition();
+      await this._awaitPendingSync();
       if (this._connection.status === ConnectionStatus.CONNECTED) {
         // Commit local changes right away (because they are debounced otherwise).
         this._onLocal();
@@ -469,6 +551,53 @@ define('xwiki-realtime-wysiwyg', [
         // Wait for aknowledgement.
         await new Promise(resolve => this._connection.chainpad.onSettle(resolve));
       }
+      return true;
+    }
+
+    /**
+     * @returns {boolean} {@code true} if the editor content is synchronized with the realtime document and the editor
+     *   is not in the middle of an IME composition (i.e. it is safe to save the editor content as it is)
+     */
+    _isContentInSync() {
+      return this._connection.status === ConnectionStatus.CONNECTED &&
+        !this._isComposing &&
+        !this._connection.mergeFailed;
+    }
+
+    /**
+     * Make sure the editor content is synchronized with the realtime document before it is submitted. Saving a stale
+     * editor content (e.g. while the realtime sync was paused during an IME composition) overwrites the changes made by
+     * the other collaborators, so we first resume the sync and apply their changes.
+     *
+     * @param {Object} options the save options
+     * @param {Element} [options.button] the save button that was clicked, if this is a manual save
+     * @returns {Promise<boolean>} {@code false} if the save should be postponed (only for the auto-save)
+     */
+    async _prepareForSubmit({button} = {}) {
+      const manual = !!button;
+      if (this._isComposing) {
+        // Wait for the IME to commit the text; for the auto-save it's better to postpone the save than to interrupt the
+        // user, while a manual save has to happen (the user clicked the save button).
+        const ended = await this._waitForCompositionEnd(manual ? 3000 : 1000);
+        if (!ended) {
+          if (!manual) {
+            return false;
+          }
+          this._endImeComposition();
+        }
+      }
+      // A failed 3-way merge leaves the local content diverged from the realtime document. We keep the local content
+      // (and don't push it, to avoid deleting the remote changes) and let the server perform its own 3-way merge when
+      // saving, based on the previous version that we have not advanced (see XWikiSaver#_updateState).
+      if (this._connection.mergeFailed) {
+        return true;
+      }
+      const flushed = await this._flushUncommittedWork();
+      if (!flushed && !manual) {
+        return false;
+      }
+      await this._awaitPendingSync();
+      return true;
     }
 
     _scheduleLocalChangeHandling() {
@@ -568,6 +697,13 @@ define('xwiki-realtime-wysiwyg', [
         userName: this._realtimeContext.user.sessionId,
         network: info.network,
         channel: this._saverChannel,
+        // The saver uses this callback to decide if it can safely tell the server that the latest version was seen.
+        // Advancing the previous version while the editor content is not synchronized with the realtime document would
+        // make the server skip its merge conflict detection and silently overwrite the changes of the coeditors.
+        isContentInSync: () => this._isContentInSync(),
+        // Before submitting the content, make sure that it is synchronized with the realtime document (e.g. apply the
+        // remote changes that were deferred while the user was composing).
+        beforeSubmit: options => this._prepareForSubmit(options),
         onLocalStatusChange: (localStatus) => {
           if (localStatus === 2 /* clean */) {
             // All local changes are saved. Remember this version of the content in order to be able to restore future
@@ -804,7 +940,19 @@ define('xwiki-realtime-wysiwyg', [
     }
 
     _onLocal(localContent) {
+      if (this._connection.mergeFailed) {
+        // The local content is diverged from the realtime document (a 3-way merge failed). Pushing it now would delete
+        // the remote changes, so wait for the user to save (the server will merge) and reload the page.
+        return;
+      }
       if (this._connection.status !== ConnectionStatus.CONNECTED) {
+        if (this._isComposing) {
+          // The content is changing while the realtime sync is paused during an IME composition. Mark the content as
+          // dirty so that the auto-save is not silently disabled (which made users lose the text they had typed). The
+          // actual save waits for the composition to end and for the content to be synchronized (see
+          // _prepareForSubmit).
+          this._saver?.contentModifiedLocally();
+        }
         return;
       }
       // Note: we deliberately do NOT skip this while an IME composition is active. Local changes must always reach
@@ -859,6 +1007,11 @@ define('xwiki-realtime-wysiwyg', [
     }
 
     async _onRemote(info) {
+      if (this._connection.mergeFailed) {
+        // Keep the local content untouched after a failed 3-way merge; applying the remote content would silently
+        // discard the local changes.
+        return;
+      }
       if (this._isComposing) {
         // Never apply a remote patch while the user is composing: replacing the text node or moving the selection
         // cancels the composition and commits the raw pinyin. Make sure the sync stays paused; the composition end
@@ -1040,6 +1193,10 @@ define('xwiki-realtime-wysiwyg', [
 
     _pauseRealtimeSync() {
       if (this._connection.status === ConnectionStatus.CONNECTED) {
+        // Remember the version that the editor content is based on, so that we can go back to it if the content can't
+        // be reconciled with the remote content when the sync resumes (a failed 3-way merge must not make the server
+        // think that we have seen a version whose content we don't have).
+        this._connection.versionBeforePause = xwikiDocument.version;
         this._setConnectionStatus(ConnectionStatus.PAUSED);
         this._connection.pauseDepth = 1;
       } else if (this._connection.status === ConnectionStatus.PAUSED) {
@@ -1047,59 +1204,97 @@ define('xwiki-realtime-wysiwyg', [
       }
     }
 
-    async _resumeRealtimeSync() {
-      if (this._connection.status === ConnectionStatus.PAUSED && --this._connection.pauseDepth === 0) {
-        if (this._isComposing) {
-          // A deferred resume (e.g. the editor unlock handler) must not re-enable the realtime sync while the user is
-          // composing. Keep one pause in place; _endImeComposition() will resume it.
-          this._connection.pauseDepth = 1;
-          return;
-        }
-        this._setConnectionStatus(ConnectionStatus.CONNECTED);
-        const remoteContentAfterPause = this._connection.chainpad.getUserDoc();
-        const localContentAfterPause = this._patchedEditor.getHyperJSON();
-        if (remoteContentAfterPause === this._connection.remoteContentBeforeDisconnect) {
-          // We didn't receive any remote changes while the realtime sync was paused.
-          if (localContentAfterPause !== this._connection.remoteContentBeforeDisconnect) {
-            // The local content has changed while the realtime sync was paused (e.g. because one of the inserted macros
-            // is editable in-place and its rendering added nested editable areas).
-            this._onLocal();
-          }
-        } else if (localContentAfterPause === this._connection.remoteContentBeforeDisconnect) {
-          // The local content didn't change while the realtime sync was paused, but we received remote changes. Let's
-          // apply them.
-          await this._onRemote({
-            realtime: this._connection.chainpad
-          });
-        } else if (localContentAfterPause !== remoteContentAfterPause) {
-          // The local content and the remote content have diverged. We need a 3-way merge.
-          console.debug('Performing 3-way merge: ', {
-            previous: contentSummary(this._connection.remoteContentBeforeDisconnect),
-            next: contentSummary(remoteContentAfterPause),
-            current: contentSummary(localContentAfterPause)
-          });
-          this._onLocal(this._merge(this._connection.remoteContentBeforeDisconnect, remoteContentAfterPause,
-            localContentAfterPause));
-          await this._onRemote({
-            realtime: this._connection.chainpad
-          });
-        }
+    _resumeRealtimeSync() {
+      return this._trackPendingSync(this._doResumeRealtimeSync());
+    }
+
+    async _doResumeRealtimeSync() {
+      if (this._connection.status !== ConnectionStatus.PAUSED || --this._connection.pauseDepth !== 0) {
+        return;
       }
+      if (this._isComposing) {
+        // A deferred resume (e.g. the editor unlock handler) must not re-enable the realtime sync while the user is
+        // composing. Keep one pause in place; _endImeComposition() will resume it.
+        this._connection.pauseDepth = 1;
+        return;
+      }
+      this._setConnectionStatus(ConnectionStatus.CONNECTED);
+      await this._reconcileAfterPause();
+      // The local content is now synchronized with the realtime document, so it's safe to tell the other clients (and
+      // the server, on save) that we have seen the latest version.
+      this._saver?.refreshVersion?.();
+    }
+
+    /**
+     * Reconcile the local content with the content received while the realtime sync was paused. The local content is
+     * kept when the 3-way merge fails, in which case the save relies on the server-side merge (which is why the
+     * previous version must not be advanced).
+     */
+    async _reconcileAfterPause() {
+      const previousContent = this._connection.remoteContentBeforeDisconnect;
+      const remoteContent = this._connection.chainpad.getUserDoc();
+      const localContent = this._patchedEditor.getHyperJSON();
+      if (remoteContent === previousContent) {
+        // We didn't receive any remote changes while the realtime sync was paused.
+        if (localContent !== previousContent) {
+          // The local content has changed while the realtime sync was paused (e.g. because one of the inserted macros
+          // is editable in-place and its rendering added nested editable areas).
+          this._onLocal();
+        }
+        return;
+      }
+      if (localContent === previousContent) {
+        // The local content didn't change while the realtime sync was paused, but we received remote changes.
+        await this._onRemote({realtime: this._connection.chainpad});
+        return;
+      }
+      if (localContent !== remoteContent) {
+        await this._mergeAndApply(previousContent, remoteContent, localContent);
+      }
+    }
+
+    async _mergeAndApply(previousContent, remoteContent, localContent) {
+      console.debug('Performing 3-way merge: ', {
+        previous: contentSummary(previousContent),
+        next: contentSummary(remoteContent),
+        current: contentSummary(localContent)
+      });
+      const merged = this._merge(previousContent, remoteContent, localContent);
+      if (merged === null) {
+        this._connection.mergeFailed = true;
+        this._connection.lastMergeFailed = true;
+        // Go back to the version that the local content is based on: the server must not skip its merge conflict
+        // detection when we save the (kept) local content.
+        if (this._connection.versionBeforePause) {
+          xwikiDocument.update({
+            version: this._connection.versionBeforePause,
+            modified: Date.now(),
+            isNew: false
+          });
+        }
+        console.error('Failed to reconcile the local content with the remote content. The local content is kept and ' +
+          'the save will rely on the server-side merge.');
+        this._editor.showNotification(Messages.syncConflict, 'warning');
+        return;
+      }
+      this._onLocal(merged);
+      await this._onRemote({realtime: this._connection.chainpad});
     }
 
     _merge(previous, next, current) {
       try {
         return Patches.merge(previous, next, current);
       } catch (error) {
-        console.debug('Failed to perform 3-way merge: ', {
+        console.error('Failed to perform 3-way merge: ', {
           error,
           previous: contentSummary(previous),
           next: contentSummary(next),
           current: contentSummary(current)
         });
         this._connection.lastMergeFailed = true;
-        // Keep the next version.
-        return next;
+        // Don't keep the remote version: doing so silently discards the local changes. The caller is responsible for
+        // keeping the local content and for relying on the server-side merge when saving.
+        return null;
       }
     }
 
