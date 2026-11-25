@@ -129,6 +129,9 @@ define('xwiki-realtime-wysiwyg', [
       // node is replaced, or when the composition is cancelled on focus loss), so never stay paused forever.
       this._compositionWatchdog = null;
       this._compositionMaxDelay = 15000;
+      // Throttle the "waiting for the synchronization before saving" notification so that pressing Ctrl+S several
+      // times doesn't stack several notifications.
+      this._saveWaitingNotificationAt = 0;
 
       // Don't create the checkbox if we can't connect to the WebSocket service.
       if (realtimeContext.realtimeEnabled !== 0) {
@@ -573,18 +576,20 @@ define('xwiki-realtime-wysiwyg', [
      * @param {Element} [options.button] the save button that was clicked, if this is a manual save
      * @returns {Promise<boolean>} {@code false} if the save should be postponed (only for the auto-save)
      */
+    _showSaveWaitingNotification() {
+      const now = Date.now();
+      if (now - this._saveWaitingNotificationAt < 4000) {
+        return;
+      }
+      this._saveWaitingNotificationAt = now;
+      this._editor.showNotification(Messages.saveWaitingForSync, 'info');
+    }
+
     async _prepareForSubmit({button} = {}) {
       const manual = !!button;
-      if (this._isComposing) {
-        // Wait for the IME to commit the text; for the auto-save it's better to postpone the save than to interrupt the
-        // user, while a manual save has to happen (the user clicked the save button).
-        const ended = await this._waitForCompositionEnd(manual ? 3000 : 1000);
-        if (!ended) {
-          if (!manual) {
-            return false;
-          }
-          this._endImeComposition();
-        }
+      const ready = await this._prepareCompositionForSave(manual);
+      if (!ready) {
+        return false;
       }
       // A failed 3-way merge leaves the local content diverged from the realtime document. We keep the local content
       // (and don't push it, to avoid deleting the remote changes) and let the server perform its own 3-way merge when
@@ -596,8 +601,37 @@ define('xwiki-realtime-wysiwyg', [
       if (!flushed && !manual) {
         return false;
       }
+      return this._finishSavePreparation(manual);
+    }
+
+    /**
+     * Wait for the IME composition to end before saving. A manual save can force the end of the composition (the user
+     * explicitly asked to save), while an auto-save is postponed in that case.
+     */
+    async _prepareCompositionForSave(manual) {
+      if (!this._isComposing) {
+        return true;
+      }
+      if (manual) {
+        this._showSaveWaitingNotification();
+      }
+      const ended = await this._waitForCompositionEnd(manual ? 3000 : 1000);
+      if (ended) {
+        return true;
+      }
+      if (!manual) {
+        return false;
+      }
+      this._endImeComposition();
+      return true;
+    }
+
+    async _finishSavePreparation(manual) {
       // Wait for the content to be fully synchronized (a remote patch may be in the middle of being applied, in which
       // case the sync is paused and the editor content is not safe to save yet).
+      if (manual && !this._isContentInSync()) {
+        this._showSaveWaitingNotification();
+      }
       const synchronized = await this._waitForContentInSync(manual ? 3000 : 1000);
       return synchronized || manual;
     }
@@ -712,6 +746,9 @@ define('xwiki-realtime-wysiwyg', [
         // Advancing the previous version while the editor content is not synchronized with the realtime document would
         // make the server skip its merge conflict detection and silently overwrite the changes of the coeditors.
         isContentInSync: () => this._isContentInSync(),
+        // The user pressed Ctrl+S / Done while a save was already in progress: tell them that their save request is
+        // queued and will run once the current one completes.
+        onSaveQueued: () => this._showSaveWaitingNotification(),
         // Before submitting the content, make sure that it is synchronized with the realtime document (e.g. apply the
         // remote changes that were deferred while the user was composing).
         beforeSubmit: options => this._prepareForSubmit(options),

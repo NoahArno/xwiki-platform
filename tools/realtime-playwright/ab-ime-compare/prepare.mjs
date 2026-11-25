@@ -7,7 +7,9 @@ const argv = process.argv.slice(2);
 const arg = (n, d) => { const i = argv.indexOf('--' + n); return i >= 0 ? argv[i + 1] : d; };
 const REF = arg('ref');
 const COOKIE = arg('cookie');
-const CONTENT = arg('content', '<p>AB-BASE</p>');
+import fs from 'node:fs';
+const CONTENT_FILE = arg('content-file', '');
+const CONTENT = CONTENT_FILE ? fs.readFileSync(CONTENT_FILE, 'utf8') : arg('content', '<p>AB-BASE</p>');
 
 const browser = await chromium.launch({headless: true});
 const ctx = await browser.newContext();
@@ -37,6 +39,6 @@ for (let attempt = 0; attempt < 3; attempt++) {
     catch (e) { return {status: r.status, content: '', version: null, raw: text.slice(0, 120)}; }
   }, REF);
   console.log(REF, 'status', check.status, 'version', check.version, 'content', JSON.stringify(check.content), check.raw ? 'raw=' + check.raw : '');
-  if (check.content.includes('AB-BASE') && check.content.length < 120) break;
+  if (check.content && check.content.length > 100) break;
 }
 await browser.close();

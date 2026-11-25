@@ -25,6 +25,7 @@ const TOKENS = Number(arg('tokens', 16));
 const SAVE_EVERY = Number(arg('save-every', 4));
 const USERS = Number(arg('users', 5));
 const OUT = arg('out', `/tmp/ab/result-${LABEL}.json`);
+const PROGRESS = arg('progress', '');
 const PREFIXES = ['甲', '乙', '丙', '丁', '戊'];
 const BASE = 'http://localhost:8080/xwiki';
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -33,8 +34,34 @@ const tokensOf = user => Array.from({length: TOKENS}, (_, i) =>
   `${PREFIXES[user]}${String(i + 1).padStart(3, '0')}词`);
 
 const log = (...a) => console.log(`[${new Date().toISOString().slice(11, 19)}]`, ...a);
+const startedAtMs = Date.now();
 const results = {label: LABEL, url: EDIT_URL, ref: PAGE_REF, tokens: TOKENS, saveEvery: SAVE_EVERY,
-  users: [], startedAt: new Date().toISOString(), finishedAt: null, final: null, fatal: null};
+  users: [], startedAt: new Date().toISOString(), finishedAt: null, final: null, fatal: null,
+  lastServer: null};
+
+function writeProgress() {
+  if (!PROGRESS) {
+    return;
+  }
+  const data = {
+    label: LABEL,
+    url: EDIT_URL,
+    startedAt: results.startedAt,
+    updatedAt: new Date().toISOString(),
+    elapsedSec: Math.round((Date.now() - startedAtMs) / 1000),
+    finished: !!results.finishedAt,
+    users: results.users.map(u => ({
+      user: u.user, prefix: u.prefix, typed: u.typed.length, saves: u.saves.length,
+      lastToken: u.typed.at(-1) || null, finished: !!u.finished
+    })),
+    lastServer: results.lastServer
+  };
+  try {
+    fs.writeFileSync(PROGRESS, JSON.stringify(data, null, 2));
+  } catch (e) {
+    // Ignore progress write errors.
+  }
+}
 
 const browser = await chromium.launch({headless: true});
 
@@ -203,10 +230,8 @@ async function ctrlS(u, maxAttempts = 2) {
   return {saved, conflict, attempts, urlBefore: lastUrl};
 }
 
-async function runUser(u) {
-  const tokens = tokensOf(u.user);
-  const rec = {user: u.user + 1, prefix: PREFIXES[u.user], tokens, typed: [], retries: [],
-    saves: [], errors: u.errors, finished: false};
+async function runUser(u, rec) {
+  const tokens = rec.tokens;
   await openEdit(u);
   for (let i = 0; i < tokens.length; i++) {
     const token = tokens[i];
@@ -222,11 +247,16 @@ async function runUser(u) {
     } else {
       rec.errors.push('token not in editor after typing: ' + token);
     }
+    if (i % 5 === 0) {
+      writeProgress();
+    }
     if ((i + 1) % SAVE_EVERY === 0 && i < tokens.length - 1) {
       const save = await ctrlS(u);
       const server = await safeServerContent(u);
       rec.saves.push({afterToken: token, ...save, version: server.version,
         missingSoFar: tokens.slice(0, i + 1).filter(t => !server.content.includes(t))});
+      results.lastServer = {version: server.version, contentLength: server.content.length};
+      writeProgress();
       log(`user ${u.user + 1}: Ctrl+S after ${i + 1} tokens -> saved=${save.saved} conflict=${save.conflict} ` +
         `version=${server.version} missingSoFar=${rec.saves.at(-1).missingSoFar.length}`);
     }
@@ -237,6 +267,8 @@ async function runUser(u) {
   rec.saves.push({afterToken: tokens.at(-1), ...save, version: server.version,
     missingSoFar: tokens.filter(t => !server.content.includes(t))});
   rec.finished = true;
+  results.lastServer = {version: server.version, contentLength: server.content.length};
+  writeProgress();
   return rec;
 }
 
@@ -247,9 +279,14 @@ try {
   await Promise.all(users.map(u => openEdit(u)));
   log('all editors ready, starting concurrent typing');
   const started = Date.now();
-  const recs = await Promise.all(users.map(runUser));
-  results.durationMs = Date.now() - started;
+  const recs = users.map((u, i) => ({
+    user: i + 1, prefix: PREFIXES[i], tokens: tokensOf(i), typed: [], retries: [], saves: [],
+    errors: users[i].errors, finished: false
+  }));
   results.users = recs;
+  writeProgress();
+  await Promise.all(users.map((u, i) => runUser(u, recs[i])));
+  results.durationMs = Date.now() - started;
   // Wait for the realtime/autosave to settle, then read the server content.
   const page = users[0].page;
   await page.waitForTimeout(8000);
@@ -271,6 +308,7 @@ try {
 } finally {
   results.finishedAt = new Date().toISOString();
   fs.writeFileSync(OUT, JSON.stringify(results, null, 2));
+  writeProgress();
   log('results written to', OUT);
   await browser.close();
 }

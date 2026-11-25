@@ -176,37 +176,73 @@ define('xwiki-realtime-saver', [
     async _save(options) {
       options = options || {};
 
+      if (this._state.saving) {
+        // A save is already in progress. Don't drop the user's request and don't let the native save bypass the saver:
+        // queue it and run it once the current save completes.
+        this._queueSaveWhileSaving(options);
+        return;
+      }
+
       this._state.saving = this._getSavePriority(options);
       // Let the others know immediately that we are saving, in order to reduce concurrent saves.
       this._updateState(true, true);
 
       const savingClientId = await this._getSavingClientId();
       if (savingClientId === this._getClientId()) {
-        // Give the editor a chance to synchronize its content with the realtime session before saving. Submitting a
-        // stale content (e.g. while the realtime sync is paused during an IME composition) would silently overwrite the
-        // changes made by the other collaborators.
-        if (await this._beforeSubmit(options) === false) {
-          this._state.saving = 0;
-          this._updateState(true, true);
-          // The content is not ready to be saved (e.g. the user is still composing). Try again later.
-          this._scheduleSave();
-          return;
-        }
-        const savedUpdateCount = this._getUpdateCounts();
-        debug("Saving ", savedUpdateCount);
-
-        try {
-          await this._submit(options);
-          this._state.savedUpdateCount = savedUpdateCount;
-        } catch (error) {
-          warn("Failed to save.", error);
-        }
+        await this._trySubmit(options);
       }
 
+      this._finishSave();
+    }
+
+    _queueSaveWhileSaving(options) {
+      if (options.button) {
+        this._pendingSave = options;
+        this._notifySaveQueued();
+      }
+    }
+
+    async _trySubmit(options) {
+      // Give the editor a chance to synchronize its content with the realtime session before saving. Submitting a stale
+      // content (e.g. while the realtime sync is paused during an IME composition) would silently overwrite the changes
+      // made by the other collaborators.
+      if (await this._beforeSubmit(options) === false) {
+        return;
+      }
+      const savedUpdateCount = this._getUpdateCounts();
+      debug("Saving ", savedUpdateCount);
+
+      try {
+        await this._submit(options);
+        this._state.savedUpdateCount = savedUpdateCount;
+      } catch (error) {
+        warn("Failed to save.", error);
+      }
+    }
+
+    _finishSave() {
       this._state.saving = 0;
       // Propagate the state immediately after a successful save because the user may leave the edit mode and this will
       // close the WebSocket connection.
       this._updateState(true, true);
+      this._runPendingSave();
+    }
+
+    /**
+     * Run the save request that was queued while another save was in progress (e.g. the user pressed Ctrl+S twice).
+     */
+    _runPendingSave() {
+      const pendingSave = this._pendingSave;
+      this._pendingSave = null;
+      if (pendingSave) {
+        setTimeout(() => this._save(pendingSave), 0);
+      }
+    }
+
+    _notifySaveQueued() {
+      if (typeof this._config.onSaveQueued === 'function') {
+        this._config.onSaveQueued();
+      }
     }
 
     _getSavePriority() {
@@ -444,11 +480,21 @@ define('xwiki-realtime-saver', [
       this._overwriteAjaxSaveAndContinue(form);
 
       const beforeSaveHandler = event => {
-        if (!this._state.saving) {
-          event.preventDefault();
-          event.stopImmediatePropagation();
-          this._save({button: event.target});
+        // Let the programmatic click from _submit go through (the saver is already saving).
+        if (this._submitting) {
+          return;
         }
+        // Always take over the save, even when another save is in progress: letting the native save go through would
+        // bypass the saver and its version synchronization, and could save a stale content. If a save is already in
+        // progress we queue the request and execute it as soon as the current save finishes.
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        if (this._state.saving) {
+          this._pendingSave = {button: event.target};
+          this._notifySaveQueued();
+          return;
+        }
+        this._save({button: event.target});
       };
       $(form).on('xwiki:actions:beforeSave.realtime-saver', beforeSaveHandler);
       this._revertList.push(() => {
@@ -474,12 +520,12 @@ define('xwiki-realtime-saver', [
         maybeRedirect: function(continueEditing) {
           if (continueEditing) {
             return originalAjaxSaveAndContinue.maybeRedirect.apply(this, arguments);
-          } else {
-            self._chainpad.onSettle(() => {
-              originalAjaxSaveAndContinue.maybeRedirect.apply(this, arguments);
-            });
-            return true;
           }
+          // The content is already saved on the server at this point. Waiting for the other collaborators to
+          // acknowledge the new version can take a long time (e.g. while they are typing), which made the user think
+          // that the save didn't work and press Ctrl+S again. Don't block the navigation on the synchronization.
+          self._redirectAfterSettle(this, arguments, originalAjaxSaveAndContinue);
+          return true;
         }
       };
       $.extend(XWiki.actionButtons.AjaxSaveAndContinue.prototype, newAjaxSaveAndContinue);
@@ -491,6 +537,20 @@ define('xwiki-realtime-saver', [
           }
         }
       });
+    }
+
+    _redirectAfterSettle(context, args, originalAjaxSaveAndContinue) {
+      let redirected = false;
+      const redirect = () => {
+        if (!redirected) {
+          redirected = true;
+          originalAjaxSaveAndContinue.maybeRedirect.apply(context, args);
+        }
+      };
+      if (this._chainpad) {
+        this._chainpad.onSettle(redirect);
+      }
+      setTimeout(redirect, 1500);
     }
 
     _updateState(push, immediate) {
@@ -633,14 +693,8 @@ define('xwiki-realtime-saver', [
       const removeListeners = [];
       const submitResultPromise = this._getSubmitResult(form, removeListeners);
 
-      let savePrevented = true;
-      $(button).on('xwiki:actions:save.realtime-saver', event => {
-        savePrevented = event.isDefaultPrevented();
-      });
-
       const restoreVersionSummary = this._maybeSetAutoSaveVersionSummary(form, isAutoSave);
-      $(button).click();
-      $(button).off('xwiki:actions:save.realtime-saver');
+      const savePrevented = this._clickSaveButton(button);
       restoreVersionSummary?.();
 
       if (savePrevented) {
@@ -652,6 +706,28 @@ define('xwiki-realtime-saver', [
       }
 
       this._afterSave(await submitResultPromise);
+    }
+
+    /**
+     * Click the save button and let the beforeSave handler know that this is a programmatic click (so that it doesn't
+     * queue it as a user request).
+     *
+     * @returns {boolean} {@code true} if the save was prevented by another listener
+     */
+    _clickSaveButton(button) {
+      let savePrevented = true;
+      const listener = event => {
+        savePrevented = event.isDefaultPrevented();
+      };
+      $(button).on('xwiki:actions:save.realtime-saver', listener);
+      this._submitting = true;
+      try {
+        $(button).click();
+      } finally {
+        this._submitting = false;
+      }
+      $(button).off('xwiki:actions:save.realtime-saver', listener);
+      return savePrevented;
     }
 
     _maybeSetAutoSaveVersionSummary(form, isAutoSave) {
