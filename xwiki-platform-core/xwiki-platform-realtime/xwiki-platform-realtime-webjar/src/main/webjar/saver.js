@@ -435,8 +435,9 @@ define('xwiki-realtime-saver', [
      * Stop the autosave when the user disallows realtime or when the WebSocket is disconnected.
      */
     async stop() {
-      // Cancel the scheduled save.
+      // Cancel the scheduled save and version update.
       clearTimeout(this._saveTimer);
+      clearTimeout(this._versionTimer);
 
       if (this._chainpad) {
         // Push uncommitted changes to the server before disconnecting.
@@ -567,18 +568,29 @@ define('xwiki-realtime-saver', [
         }
       }
       if (this._compareVersions(latestVersion, xwikiDocument.version) > 0) {
-        if (!this._isContentInSync()) {
-          // Remember the latest version but don't tell the server that we have seen it yet. The editor content is not
-          // synchronized with the realtime document (e.g. the realtime sync is paused during an IME composition, or a
-          // 3-way merge failed), so submitting it with the latest previous version would make the server skip its merge
-          // conflict detection and silently overwrite the changes made by the other collaborators. The version is
-          // applied once the content is synchronized again (see refreshVersion).
-          this._pendingVersion = {number: latestVersion, author: savedBy};
-          return;
-        }
-        this._pendingVersion = null;
-        this._applyVersion(latestVersion, savedBy);
+        // Remember the latest version but don't tell the server that we have seen it yet. The editor content is not
+        // necessarily synchronized with the realtime document (e.g. the realtime sync is paused during an IME
+        // composition, a 3-way merge failed, or on large pages the save channel is ahead of the content channel). If
+        // we advanced the previous version in that state, the server would skip its merge conflict detection and a
+        // subsequent save could silently overwrite the changes of the other collaborators. The version is applied
+        // once the content is synchronized again (see refreshVersion).
+        this._pendingVersion = {number: latestVersion, author: savedBy};
+        this._scheduleVersionApply();
       }
+    }
+
+    /**
+     * Defer the version update to give the content channel a chance to deliver the changes included in that version.
+     * This is important on large pages, where the save channel can be ahead of the content channel.
+     */
+    _scheduleVersionApply() {
+      if (this._versionTimer) {
+        return;
+      }
+      this._versionTimer = setTimeout(() => {
+        this._versionTimer = null;
+        this.refreshVersion();
+      }, 600);
     }
 
     _isContentInSync() {
@@ -605,7 +617,12 @@ define('xwiki-realtime-saver', [
      */
     refreshVersion() {
       const pendingVersion = this._pendingVersion;
-      if (!pendingVersion || !this._isContentInSync()) {
+      if (!pendingVersion) {
+        return;
+      }
+      if (!this._isContentInSync()) {
+        // The content is still not synchronized; check again later.
+        this._scheduleVersionApply();
         return;
       }
       if (this._compareVersions(pendingVersion.number, xwikiDocument.version) <= 0) {

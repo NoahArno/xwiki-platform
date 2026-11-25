@@ -108,7 +108,11 @@ define('xwiki-realtime-wysiwyg', [
         mergeFailed: false,
         // The promise of the reconciliation that was triggered by the end of an IME composition, if any. The save flow
         // waits for it before submitting the content.
-        pendingSync: null
+        pendingSync: null,
+        // The latest content that was actually applied to (or read from) the editor DOM. Comparing it with the current
+        // ChainPad document detects the cases where remote changes have been received but not applied yet, which is
+        // important on large pages where the save channel can be ahead of the content channel.
+        lastAppliedContent: null
       };
 
       // IME / composition handling. While the user is composing we pause the realtime sync so that an incoming remote
@@ -564,7 +568,26 @@ define('xwiki-realtime-wysiwyg', [
     _isContentInSync() {
       return this._connection.status === ConnectionStatus.CONNECTED &&
         !this._isComposing &&
-        !this._connection.mergeFailed;
+        !this._connection.mergeFailed &&
+        !this._connection.pendingSync &&
+        this._isEditorContentUpToDate();
+    }
+
+    /**
+     * @returns {boolean} {@code true} if the editor DOM contains all the content that has been received so far (i.e.
+     *   there is no remote change waiting to be applied). This is required before saving because on large pages the
+     *   save channel can be ahead of the content channel: the version can be received before the corresponding content
+     *   patch, and saving in between would submit a stale content.
+     */
+    _isEditorContentUpToDate() {
+      if (!this._connection.lastAppliedContent) {
+        return true;
+      }
+      try {
+        return this._connection.chainpad.getUserDoc() === this._connection.lastAppliedContent;
+      } catch (e) {
+        return false;
+      }
     }
 
     /**
@@ -632,8 +655,13 @@ define('xwiki-realtime-wysiwyg', [
       if (manual && !this._isContentInSync()) {
         this._showSaveWaitingNotification();
       }
-      const synchronized = await this._waitForContentInSync(manual ? 3000 : 1000);
-      return synchronized || manual;
+      const synchronized = await this._waitForContentInSync(manual ? 5000 : 1000);
+      if (!synchronized && manual) {
+        // Don't submit a stale content: it would overwrite the changes of the other collaborators. The user can retry
+        // once the synchronization completes (usually within a few hundred milliseconds).
+        this._showSaveWaitingNotification();
+      }
+      return synchronized;
     }
 
     async _waitForContentInSync(timeout) {
@@ -1003,34 +1031,37 @@ define('xwiki-realtime-wysiwyg', [
         }
         return;
       }
-      // Note: we deliberately do NOT skip this while an IME composition is active. Local changes must always reach
-      // ChainPad and the auto-saver (through saver.contentModifiedLocally); holding them back here is what made user
-      // edits silently stop propagating and prevented the auto-save from ever running. What needs protection from
-      // remote patches is the composition itself, and that is handled in _onRemote.
-      // The local content we're about to push can be the result of a 3-way merge (see _resumeRealtimeSync), in which
-      // case it is not yet reflected in the editor DOM. We can cache the serialization only when it was read from the
-      // editor, otherwise a subsequent remote update could be skipped as a no-op even though the editor DOM doesn't
-      // contain the merged content yet.
-      const fromEditor = typeof localContent !== 'string';
-      if (fromEditor) {
-        // Get the local content from the editor.
-        localContent = this._getLocalContent();
-        // This is the actual editor content, so it's a valid cache.
-        this._patchedEditor.setCachedHyperJSON(localContent);
-      } else {
-        this._patchedEditor.invalidateCache();
-      }
-      let remoteContent = this._connection.chainpad.getUserDoc();
-      if (localContent === remoteContent) {
+      const content = this._getContentToPush(localContent);
+      if (content === this._connection.chainpad.getUserDoc()) {
         // Nothing changed.
         return;
       }
+      this._pushLocalContent(content);
+    }
 
+    /**
+     * @param {string} [localContent] the content to push, or {@code undefined} to read it from the editor
+     * @returns {string} the content to push to the realtime session
+     */
+    _getContentToPush(localContent) {
+      if (typeof localContent !== 'string') {
+        // Get the local content from the editor. This is the actual editor content, so it's a valid cache.
+        const content = this._getLocalContent();
+        this._patchedEditor.setCachedHyperJSON(content);
+        return content;
+      }
+      // The content can be the result of a 3-way merge (see _resumeRealtimeSync), in which case it is not yet
+      // reflected in the editor DOM, so we can't cache it as the editor content.
+      this._patchedEditor.invalidateCache();
+      return localContent;
+    }
+
+    _pushLocalContent(localContent) {
       console.debug('Push local content: ' + contentForLog(localContent));
       this._connection.chainpad.contentUpdate(localContent);
       this._saver.contentModifiedLocally();
-
-      remoteContent = this._connection.chainpad.getUserDoc();
+      const remoteContent = this._connection.chainpad.getUserDoc();
+      this._connection.lastAppliedContent = remoteContent;
       if (remoteContent !== localContent) {
         console.warn('Unexpected remote content after synchronization: ', {
           expected: contentSummary(localContent),
@@ -1096,6 +1127,7 @@ define('xwiki-realtime-wysiwyg', [
     }
 
     _afterRemoteApplied(remoteContent) {
+      this._connection.lastAppliedContent = remoteContent;
       // Saving the remote change in the edit history also serializes the content, so reuse the result instead of
       // serializing the (possibly large) content a second time. Without the edit history we have to serialize the
       // content ourselves in order to detect any difference between what the editor actually contains and the remote
@@ -1235,7 +1267,10 @@ define('xwiki-realtime-wysiwyg', [
       this._connection = {
         status: ConnectionStatus.DISCONNECTED,
         composition: {starts: 0, ends: 0, updates: 0, remoteDeferred: 0, selectionRestoreSkipped: 0},
-        remoteContentBeforeDisconnect: this._connection.remoteContentBeforeDisconnect
+        remoteContentBeforeDisconnect: this._connection.remoteContentBeforeDisconnect,
+        mergeFailed: false,
+        pendingSync: null,
+        lastAppliedContent: null
       };
     }
 
