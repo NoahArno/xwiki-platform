@@ -596,8 +596,19 @@ define('xwiki-realtime-wysiwyg', [
       if (!flushed && !manual) {
         return false;
       }
-      await this._awaitPendingSync();
-      return true;
+      // Wait for the content to be fully synchronized (a remote patch may be in the middle of being applied, in which
+      // case the sync is paused and the editor content is not safe to save yet).
+      const synchronized = await this._waitForContentInSync(manual ? 3000 : 1000);
+      return synchronized || manual;
+    }
+
+    async _waitForContentInSync(timeout) {
+      const deadline = Date.now() + timeout;
+      while (!this._isContentInSync() && Date.now() < deadline) {
+        await this._sleep(50);
+        await this._awaitPendingSync();
+      }
+      return this._isContentInSync();
     }
 
     _scheduleLocalChangeHandling() {
