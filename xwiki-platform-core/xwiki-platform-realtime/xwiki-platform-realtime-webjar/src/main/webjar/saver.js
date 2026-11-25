@@ -51,6 +51,35 @@ define('xwiki-realtime-saver', [
   // the chances of concurrent saves (which often lead to merge conflicts).
   const SAVE_DELAY = 1000;
 
+  // How many times a manual save is retried when the editor is not ready to submit its content (e.g. the user is in the
+  // middle of an IME composition, or a remote change is still being applied). The content is never dropped: the save is
+  // postponed and retried, and the user is notified when we give up.
+  const MAX_MANUAL_SAVE_RETRIES = 3;
+
+  // How long to wait before retrying a postponed manual save.
+  const MANUAL_SAVE_RETRY_DELAY = 1000;
+
+  // How long to wait before retrying a postponed auto-save. The auto-save is only (re)scheduled when the content is
+  // modified, so without an explicit retry the content would stay unsaved until the user types again.
+  const AUTO_SAVE_RETRY_DELAY = 5000;
+
+  // How often the pending document version is re-checked while waiting for the content channel to receive the saved
+  // content.
+  const VERSION_CHECK_INTERVAL = 500;
+
+  // The maximum number of content channel blocks we walk back when checking if we have received the content that was
+  // saved by another client. The check is cached per (revision, head) pair so this walk is done only when the content
+  // channel advances.
+  const MAX_CONTENT_CHANNEL_WALK = 5000;
+
+  // Fallback (in milliseconds) after which the pending version is applied even if the content revision couldn't be
+  // confirmed. This is only meant to avoid a permanent stall (e.g. the content channel is broken); it's long enough
+  // for the normal synchronization to complete.
+  const VERSION_CONTENT_TIMEOUT = 30000;
+
+  // Grace period used when the client that saved the content didn't advertise the content revision (older version).
+  const VERSION_LEGACY_DELAY = 600;
+
   /**
    * Generic auto-saver that keeps track of local update count and schedules saves when the content is modified.
    */
@@ -89,9 +118,14 @@ define('xwiki-realtime-saver', [
       return this._state.dirty;
     }
 
-    _scheduleSave() {
+    _scheduleSave(delay) {
       // Cancel the previous scheduled save.
       clearTimeout(this._saveTimer);
+      if (delay) {
+        // Explicit retry delay (e.g. the auto-save was postponed because the content was not ready to be submitted).
+        this._saveTimer = setTimeout(this._maybeSave.bind(this), delay);
+        return;
+      }
       if (!this._dirtyTimestamp || Date.now() - this._dirtyTimestamp < SAVE_INTERVAL) {
         this._saveTimer = setTimeout(this._maybeSave.bind(this), SAVE_INTERVAL);
       } else {
@@ -183,16 +217,54 @@ define('xwiki-realtime-saver', [
         return;
       }
 
+      // A new save request supersedes any pending retry.
+      this._clearRetry();
+
       this._state.saving = this._getSavePriority(options);
       // Let the others know immediately that we are saving, in order to reduce concurrent saves.
       this._updateState(true, true);
 
+      try {
+        await this._runSave(options);
+      } catch (error) {
+        warn("Failed to save.", error);
+      } finally {
+        // Always release the save lock, otherwise a single unexpected error would prevent all the subsequent saves.
+        this._finishSave();
+      }
+    }
+
+    async _runSave(options) {
+      if (options.force) {
+        // We already waited for the elected client to save our changes; submit the form ourselves (a no-op save if our
+        // content was already persisted) so that the save button behaves as expected.
+        await this._trySubmit(options);
+        return;
+      }
       const savingClientId = await this._getSavingClientId();
       if (savingClientId === this._getClientId()) {
         await this._trySubmit(options);
+      } else {
+        this._retryLostElection(options);
       }
+    }
 
-      this._finishSave();
+    /**
+     * Another client won the save election. Its save includes our changes, but our user is waiting for the save button
+     * to take effect (e.g. the page is expected to leave the edit mode). Wait for the elected client to finish, then
+     * submit the form ourselves. The delay is randomized to avoid colliding again with the other clients that lost the
+     * election.
+     */
+    _retryLostElection(options) {
+      if (!options.button) {
+        return;
+      }
+      if (!options.waitedForElection) {
+        this._scheduleRetry({...options, waitedForElection: true},
+          MANUAL_SAVE_RETRY_DELAY + 1000 + Math.random() * 1500);
+        return;
+      }
+      this._scheduleRetry({...options, force: true}, MANUAL_SAVE_RETRY_DELAY);
     }
 
     _queueSaveWhileSaving(options) {
@@ -207,17 +279,155 @@ define('xwiki-realtime-saver', [
       // content (e.g. while the realtime sync is paused during an IME composition) would silently overwrite the changes
       // made by the other collaborators.
       if (await this._beforeSubmit(options) === false) {
-        return;
+        this._postponeSave(options);
+        return false;
       }
+      // Remember the revision of the content channel that corresponds to the content we are about to submit, so that
+      // the other clients can check (causally, by looking at the content channel, instead of waiting for a fixed delay)
+      // that they have received this content before telling the server that they have seen the new version.
+      this._lastSubmittedContentRevision = this._getContentRevision();
       const savedUpdateCount = this._getUpdateCounts();
       debug("Saving ", savedUpdateCount);
 
       try {
         await this._submit(options);
         this._state.savedUpdateCount = savedUpdateCount;
+        // Always (re)set the revision: keeping the revision of a previous save would let the other clients advance the
+        // version without having received the content of this save.
+        this._state.contentRevision = this._lastSubmittedContentRevision || null;
       } catch (error) {
         warn("Failed to save.", error);
       }
+      return true;
+    }
+
+    /**
+     * The content is not ready to be submitted (e.g. the user is composing an IME word). Never drop the request: retry
+     * it for manual saves and re-schedule the auto-save, otherwise the changes would stay unsaved until the user types
+     * again.
+     *
+     * @param {Object} options the save options
+     */
+    _postponeSave(options) {
+      if (options.button) {
+        const retries = options.retries || 0;
+        if (retries < MAX_MANUAL_SAVE_RETRIES) {
+          this._notifySavePostponed(retries + 1);
+          this._scheduleRetry({...options, retries: retries + 1}, MANUAL_SAVE_RETRY_DELAY);
+          return;
+        }
+        // Give up but tell the user explicitly: pretending that the save succeeded would make them leave the page
+        // thinking that their changes were persisted.
+        this._notifySaveFailed();
+        return;
+      }
+      // Auto-save: try again later. The content is still marked as dirty so the save status stays accurate.
+      this._scheduleSave(AUTO_SAVE_RETRY_DELAY);
+    }
+
+    _scheduleRetry(options, delay) {
+      this._clearRetry();
+      this._retryTimer = setTimeout(() => {
+        this._retryTimer = null;
+        this._save(options);
+      }, delay);
+    }
+
+    _clearRetry() {
+      if (this._retryTimer) {
+        clearTimeout(this._retryTimer);
+        this._retryTimer = null;
+      }
+    }
+
+    _notifySavePostponed(attempt) {
+      if (typeof this._config.onSavePostponed === 'function') {
+        this._config.onSavePostponed({attempt, maxAttempts: MAX_MANUAL_SAVE_RETRIES});
+      }
+    }
+
+    _notifySaveFailed() {
+      if (typeof this._config.onSaveFailed === 'function') {
+        this._config.onSaveFailed();
+      }
+    }
+
+    /**
+     * @returns {Object} the ChainPad instance that synchronizes the edited content (not the saver state)
+     */
+    _getContentChainpad() {
+      try {
+        return typeof this._config.getContentChainpad === 'function' ? this._config.getContentChainpad() : null;
+      } catch (e) {
+        return null;
+      }
+    }
+
+    /**
+     * @returns {string|null} the hash of the block that represents the current content of the content channel
+     */
+    _getContentRevision() {
+      const chainpad = this._getContentChainpad();
+      try {
+        return chainpad?.getAuthBlock?.()?.hashOf || null;
+      } catch (e) {
+        return null;
+      }
+    }
+
+    /**
+     * Check if the content channel contains the given revision. When it does, we are guaranteed to have received all
+     * the changes that were included in the saved content, because ChainPad applies the patches in order (a block that
+     * is an ancestor of the head has necessarily been applied).
+     *
+     * Note that we don't use ChainPad#getBlockForHash() because it also returns blocks that were received out of
+     * order and not yet applied.
+     *
+     * @param {string} revision the hash of the content channel block to look for
+     * @returns {boolean} {@code true} if the given content revision has been received and applied
+     */
+    _hasContentRevision(revision) {
+      const chainpad = this._getContentChainpad();
+      if (!revision || !chainpad || typeof chainpad.getAuthBlock !== 'function') {
+        return false;
+      }
+      try {
+        const head = chainpad.getAuthBlock();
+        if (!head) {
+          return false;
+        }
+        // Walking the chain is expensive on large documents (thousands of blocks); cache the result as long as the head
+        // of the content channel doesn't change.
+        const check = this._revisionCheck;
+        if (check && check.revision === revision && check.headHash === head.hashOf) {
+          return check.result;
+        }
+        const result = this._isBlockInChain(head, revision);
+        this._revisionCheck = {revision, headHash: head.hashOf, result};
+        return result;
+      } catch (e) {
+        console.warn('[Saver] Failed to check the content revision.', e);
+        return false;
+      }
+    }
+
+    /**
+     * Walk the content channel chain backwards looking for the given block hash.
+     *
+     * @param {Object} head the head block of the content channel
+     * @param {string} revision the hash of the block to look for
+     * @returns {boolean} {@code true} if the block is an ancestor of the head
+     */
+    _isBlockInChain(head, revision) {
+      let block = head;
+      let remaining = MAX_CONTENT_CHANNEL_WALK;
+      while (block && remaining-- > 0) {
+        if (block.hashOf === revision) {
+          return true;
+        }
+        block = block.getParent();
+      }
+      return false;
     }
 
     _finishSave() {
@@ -435,9 +645,10 @@ define('xwiki-realtime-saver', [
      * Stop the autosave when the user disallows realtime or when the WebSocket is disconnected.
      */
     async stop() {
-      // Cancel the scheduled save and version update.
+      // Cancel the scheduled save, the postponed save retry and the version update.
       clearTimeout(this._saveTimer);
       clearTimeout(this._versionTimer);
+      this._clearRetry();
 
       if (this._chainpad) {
         // Push uncommitted changes to the server before disconnecting.
@@ -561,10 +772,12 @@ define('xwiki-realtime-saver', [
 
       let latestVersion = '0.0';
       let savedBy;
+      let contentRevision = null;
       for (const [clientId, state] of Object.entries(this._getStates())) {
         if (this._compareVersions(state.version || '0.0', latestVersion) > 0) {
           latestVersion = state.version;
           savedBy = clientId;
+          contentRevision = state.contentRevision || null;
         }
       }
       if (this._compareVersions(latestVersion, xwikiDocument.version) > 0) {
@@ -572,16 +785,27 @@ define('xwiki-realtime-saver', [
         // necessarily synchronized with the realtime document (e.g. the realtime sync is paused during an IME
         // composition, a 3-way merge failed, or on large pages the save channel is ahead of the content channel). If
         // we advanced the previous version in that state, the server would skip its merge conflict detection and a
-        // subsequent save could silently overwrite the changes of the other collaborators. The version is applied
-        // once the content is synchronized again (see refreshVersion).
-        this._pendingVersion = {number: latestVersion, author: savedBy};
-        this._scheduleVersionApply();
+        // subsequent save could silently overwrite the changes of the other collaborators.
+        //
+        // The version is applied only after we actually received the content that was saved (see _applyPendingVersion),
+        // which is checked against the content channel instead of waiting for a fixed delay.
+        this._pendingVersion = {
+          number: latestVersion,
+          author: savedBy,
+          contentRevision,
+          // Keep the original timestamp when the pending version didn't change, so that the fallback timeout measures
+          // how long we have been waiting for this specific version.
+          since: this._pendingVersion?.number === latestVersion ? this._pendingVersion.since : Date.now()
+        };
+        this._applyPendingVersion();
+      } else {
+        this._pendingVersion = null;
       }
     }
 
     /**
-     * Defer the version update to give the content channel a chance to deliver the changes included in that version.
-     * This is important on large pages, where the save channel can be ahead of the content channel.
+     * Check periodically (while a version is pending) that the content channel has caught up and then apply the
+     * version.
      */
     _scheduleVersionApply() {
       if (this._versionTimer) {
@@ -589,8 +813,15 @@ define('xwiki-realtime-saver', [
       }
       this._versionTimer = setTimeout(() => {
         this._versionTimer = null;
-        this.refreshVersion();
-      }, 600);
+        this._applyPendingVersion();
+      }, VERSION_CHECK_INTERVAL);
+    }
+
+    _clearVersionTimer() {
+      if (this._versionTimer) {
+        clearTimeout(this._versionTimer);
+        this._versionTimer = null;
+      }
     }
 
     _isContentInSync() {
@@ -613,24 +844,69 @@ define('xwiki-realtime-saver', [
     }
 
     /**
-     * Apply the version that was received while the editor content was not synchronized with the realtime document.
+     * Apply the pending version if:
+     * <ul>
+     *   <li>the editor content is synchronized with the realtime document (no deferred remote change, no composition,
+     *   no failed merge);</li>
+     *   <li>the content that was saved with this version has actually been received on the content channel.</li>
+     * </ul>
+     * Otherwise keep the version pending and check again later. This is what prevents the server from skipping its
+     * merge conflict detection (and thus silently overwriting the changes of the other collaborators) when the save
+     * channel is ahead of the content channel.
      */
-    refreshVersion() {
+    _applyPendingVersion() {
       const pendingVersion = this._pendingVersion;
       if (!pendingVersion) {
+        this._clearVersionTimer();
         return;
       }
-      if (!this._isContentInSync()) {
-        // The content is still not synchronized; check again later.
+      if (!this._isContentInSync() || !this._isPendingVersionContentReceived(pendingVersion)) {
+        // Either the editor content is not synchronized with the realtime document yet, or the content that was saved
+        // with this version hasn't been received yet. Telling the server that we have seen this version in that state
+        // would make it skip its merge conflict detection, and our next save could silently overwrite the changes
+        // that we haven't received. Keep the version pending and check again later.
         this._scheduleVersionApply();
         return;
       }
+      this._pendingVersion = null;
+      this._clearVersionTimer();
       if (this._compareVersions(pendingVersion.number, xwikiDocument.version) <= 0) {
-        this._pendingVersion = null;
         return;
       }
-      this._pendingVersion = null;
       this._applyVersion(pendingVersion.number, pendingVersion.author);
+    }
+
+    /**
+     * @param {Object} pendingVersion the version waiting to be applied
+     * @returns {boolean} {@code true} if the content that was saved with the given version has been received (or if we
+     *   can't check it because the client that saved it runs an older version and enough time has passed)
+     */
+    _isPendingVersionContentReceived(pendingVersion) {
+      const elapsed = Date.now() - pendingVersion.since;
+      if (!pendingVersion.contentRevision) {
+        // The client that saved the content didn't advertise the content revision (it runs an older version). Give the
+        // content channel some time to deliver the changes before advancing the version.
+        return elapsed >= VERSION_LEGACY_DELAY;
+      }
+      if (this._hasContentRevision(pendingVersion.contentRevision)) {
+        return true;
+      }
+      if (elapsed < VERSION_CONTENT_TIMEOUT) {
+        return false;
+      }
+      warn('The content of the saved version was not received in time. Advancing the previous version anyway.', {
+        version: pendingVersion.number,
+        contentRevision: pendingVersion.contentRevision,
+        elapsed
+      });
+      return true;
+    }
+
+    /**
+     * Apply the version that was received while the editor content was not synchronized with the realtime document.
+     */
+    refreshVersion() {
+      this._applyPendingVersion();
     }
 
     _notifyStatusChange() {

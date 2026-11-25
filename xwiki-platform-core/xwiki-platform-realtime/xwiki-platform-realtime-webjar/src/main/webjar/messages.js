@@ -36,6 +36,8 @@ define('xwiki-realtime-messages', {
     'unsavedChangesRestored',
     'unsavedChangesRestoreFailed',
     'syncConflict',
-    'saveWaitingForSync'
+    'saveWaitingForSync',
+    'saveWaitingForComposition',
+    'saveFailed'
   ]
 });

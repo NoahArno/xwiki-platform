@@ -72,6 +72,9 @@ define('xwiki-realtime-wysiwyg', [
     return {length: content.length, preview: contentForLog(content).slice(0, 120)};
   }
 
+  // How many times the IME composition safety net can be re-armed while the editor still has the focus.
+  const COMPOSITION_MAX_WATCHDOG_COUNT = 4;
+
   class RealtimeEditor {
     constructor(editor, realtimeContext) {
       this._editor = editor;
@@ -101,7 +104,7 @@ define('xwiki-realtime-wysiwyg', [
       this._connection = {
         status: ConnectionStatus.DISCONNECTED,
         // Diagnostic counters for IME composition handling. Visible in the console debug log at composition end.
-        composition: {starts: 0, ends: 0, updates: 0, remoteDeferred: 0, selectionRestoreSkipped: 0},
+        composition: {starts: 0, ends: 0, updates: 0, missingEnds: 0, remoteDeferred: 0, selectionRestoreSkipped: 0},
         // Set when a 3-way merge failed. The local content is then kept as is (without pushing it, to avoid deleting
         // the remote changes) and the save relies on the server-side merge, which is why we must not advance the
         // previous version in this case.
@@ -136,6 +139,7 @@ define('xwiki-realtime-wysiwyg', [
       // Throttle the "waiting for the synchronization before saving" notification so that pressing Ctrl+S several
       // times doesn't stack several notifications.
       this._saveWaitingNotificationAt = 0;
+      this._saveCompositionNotificationAt = 0;
 
       // Don't create the checkbox if we can't connect to the WebSocket service.
       if (realtimeContext.realtimeEnabled !== 0) {
@@ -387,8 +391,9 @@ define('xwiki-realtime-wysiwyg', [
           this._pauseRealtimeSync();
         }
         // Some IMEs fire start/end repeatedly while the user keeps composing, so (re)arm the safety net each time.
+        this._compositionWatchdogCount = 0;
         this._clearCompositionWatchdog();
-        this._compositionWatchdog = setTimeout(this._endImeComposition.bind(this), this._compositionMaxDelay);
+        this._compositionWatchdog = setTimeout(this._onCompositionWatchdog.bind(this), this._compositionMaxDelay);
       };
 
       const onCompositionEnd = () => {
@@ -396,13 +401,19 @@ define('xwiki-realtime-wysiwyg', [
           return;
         }
         this._connection.composition.ends++;
-        // Resume only once the user has stopped composing for a short while. An IME commits once per word, so
-        // resuming immediately would reconcile (and push) once per word, which is exactly the amplification that
-        // makes typing lag grow with the number of editors. This grace period coalesces a burst of commits into a
-        // single reconciliation while keeping the composition itself protected the whole time. Use a longer grace
-        // period than the original 250ms because some IMEs fire compositionend between words / candidate selections.
-        this._clearCompositionResume();
-        this._compositionResume = setTimeout(this._endImeComposition.bind(this), this._compositionResumeDelay);
+        this._scheduleCompositionResume();
+      };
+
+      // Safety net for the browsers (and IMEs) that don't fire compositionend when the composition is replaced by a
+      // plain text insertion, which happens for instance when the user types words quickly: a new composition can start
+      // before the previous one ended, and the last commit only produces a regular input event. Without this fallback
+      // the editor would stay paused (no remote change applied and no local change pushed) for a long time, which is
+      // one of the causes of the "typing is slow and characters get lost" feedback.
+      const onCompositionFallbackInput = event => {
+        if (this._isComposing && event.isComposing === false) {
+          this._connection.composition.missingEnds++;
+          this._scheduleCompositionResume();
+        }
       };
 
       const onCompositionUpdate = () => {
@@ -413,22 +424,37 @@ define('xwiki-realtime-wysiwyg', [
         // Keep the composition protected as long as the IME keeps updating the composition string. This makes the
         // safety net (for a missing compositionend) independent of how long the user takes to compose.
         this._clearCompositionWatchdog();
-        this._compositionWatchdog = setTimeout(this._endImeComposition.bind(this), this._compositionMaxDelay);
+        this._compositionWatchdog = setTimeout(this._onCompositionWatchdog.bind(this), this._compositionMaxDelay);
       };
 
       compositionTarget.addEventListener('compositionstart', onCompositionStart);
       compositionTarget.addEventListener('compositionupdate', onCompositionUpdate);
       compositionTarget.addEventListener('compositionend', onCompositionEnd);
+      // Use the capture phase to be notified even if the editor stops the propagation of the input event.
+      compositionTarget.addEventListener('input', onCompositionFallbackInput, true);
       this._connection.listeners.push({
         removeListener: () => {
           compositionTarget.removeEventListener('compositionstart', onCompositionStart);
           compositionTarget.removeEventListener('compositionupdate', onCompositionUpdate);
           compositionTarget.removeEventListener('compositionend', onCompositionEnd);
+          compositionTarget.removeEventListener('input', onCompositionFallbackInput, true);
           // Don't resume here: the session teardown path already handles the paused state (see _onAbort).
           this._isComposing = false;
           this._clearCompositionTimers();
         }
       });
+    }
+
+    /**
+     * Resume the realtime synchronization once the user has stopped composing for a short while. An IME commits once
+     * per word, so resuming immediately would reconcile (and push) once per word, which is exactly the amplification
+     * that makes typing lag grow with the number of editors. This grace period coalesces a burst of commits into a
+     * single reconciliation while keeping the composition itself protected the whole time. We use a longer grace period
+     * than the original 250ms because some IMEs fire compositionend between words / candidate selections.
+     */
+    _scheduleCompositionResume() {
+      this._clearCompositionResume();
+      this._compositionResume = setTimeout(this._endImeComposition.bind(this), this._compositionResumeDelay);
     }
 
     _clearCompositionWatchdog() {
@@ -448,6 +474,35 @@ define('xwiki-realtime-wysiwyg', [
     _clearCompositionTimers() {
       this._clearCompositionWatchdog();
       this._clearCompositionResume();
+    }
+
+    /**
+     * Safety net for a composition that never fires {@code compositionend} (e.g. the browser cancelled it when the
+     * composed DOM node was replaced). Ending the composition programmatically while the user is still composing would
+     * commit the raw pinyin, so we only do it when the editor is not focused anymore (which means that the composition
+     * has most likely been abandoned). Otherwise we keep the composition protected and re-arm the safety net.
+     */
+    _onCompositionWatchdog() {
+      this._compositionWatchdog = null;
+      if (!this._isComposing) {
+        return;
+      }
+      this._compositionWatchdogCount = (this._compositionWatchdogCount || 0) + 1;
+      // Keep protecting a composition that is still active (the editor has the focus) but don't do it forever: if the
+      // browser lost the compositionend for good, we still need to resume the synchronization at some point.
+      if (this._isEditorFocused() && this._compositionWatchdogCount < COMPOSITION_MAX_WATCHDOG_COUNT) {
+        console.debug('IME composition still active after the safety delay; keep protecting it.');
+        this._compositionWatchdog = setTimeout(this._onCompositionWatchdog.bind(this), this._compositionMaxDelay);
+        return;
+      }
+      console.debug('IME composition watchdog fired; ending the composition.');
+      this._compositionWatchdogCount = 0;
+      this._endImeComposition();
+    }
+
+    _isEditorFocused() {
+      const contentWrapper = this._editor.getContentWrapper();
+      return !!(contentWrapper?.ownerDocument?.hasFocus?.());
     }
 
     /**
@@ -525,6 +580,18 @@ define('xwiki-realtime-wysiwyg', [
       return !this._isComposing;
     }
 
+    /**
+     * @param {Object} chainpad the ChainPad instance to wait for
+     * @param {number} timeout the maximum amount of time to wait, in milliseconds
+     * @returns {Promise<void>} a promise resolved when the given ChainPad instance has settled or after the timeout
+     */
+    _waitForSettle(chainpad, timeout) {
+      return Promise.race([
+        new Promise(resolve => chainpad.onSettle(resolve)),
+        this._sleep(timeout)
+      ]);
+    }
+
     _sleep(delay) {
       return new Promise(resolve => {
         setTimeout(resolve, delay);
@@ -555,8 +622,9 @@ define('xwiki-realtime-wysiwyg', [
         this._onLocal();
         // Push commits to the server.
         this._connection.chainpad.sync();
-        // Wait for aknowledgement.
-        await new Promise(resolve => this._connection.chainpad.onSettle(resolve));
+        // Wait for acknowledgement, but don't block the save forever if the content channel doesn't settle (e.g. the
+        // connection is unstable); in that case the save is submitted as is and the server will merge.
+        await this._waitForSettle(this._connection.chainpad, 3000);
       }
       return true;
     }
@@ -580,11 +648,19 @@ define('xwiki-realtime-wysiwyg', [
      *   patch, and saving in between would submit a stale content.
      */
     _isEditorContentUpToDate() {
-      if (!this._connection.lastAppliedContent) {
+      const chainpad = this._connection.chainpad;
+      if (!chainpad || typeof chainpad.getUserDoc !== 'function') {
+        // Not connected to the realtime session yet.
         return true;
       }
+      if (this._connection.lastAppliedContent === null ||
+        this._connection.lastAppliedContent === undefined) {
+        // We don't know yet what content has been applied to the editor (e.g. we just entered the protected mode after
+        // a failed merge, or the content is being reloaded), so we can't consider the content as safe to save.
+        return false;
+      }
       try {
-        return this._connection.chainpad.getUserDoc() === this._connection.lastAppliedContent;
+        return chainpad.getUserDoc() === this._connection.lastAppliedContent;
       } catch (e) {
         return false;
       }
@@ -608,6 +684,19 @@ define('xwiki-realtime-wysiwyg', [
       this._editor.showNotification(Messages.saveWaitingForSync, 'info');
     }
 
+    _showSaveWaitingForCompositionNotification() {
+      const now = Date.now();
+      if (now - this._saveCompositionNotificationAt < 4000) {
+        return;
+      }
+      this._saveCompositionNotificationAt = now;
+      this._editor.showNotification(Messages.saveWaitingForComposition, 'info');
+    }
+
+    _showSaveFailedNotification() {
+      this._editor.showNotification(Messages.saveFailed, 'error');
+    }
+
     async _prepareForSubmit({button} = {}) {
       const manual = !!button;
       const ready = await this._prepareCompositionForSave(manual);
@@ -628,25 +717,25 @@ define('xwiki-realtime-wysiwyg', [
     }
 
     /**
-     * Wait for the IME composition to end before saving. A manual save can force the end of the composition (the user
-     * explicitly asked to save), while an auto-save is postponed in that case.
+     * Wait for the IME composition to end before saving. We never end an active composition programmatically (that
+     * would commit the raw pinyin, e.g. "dans" instead of "但是"), we postpone the save instead: the saver retries it
+     * and the user gets a notification explaining what we are waiting for.
      */
     async _prepareCompositionForSave(manual) {
       if (!this._isComposing) {
         return true;
       }
       if (manual) {
-        this._showSaveWaitingNotification();
+        this._showSaveWaitingForCompositionNotification();
       }
-      const ended = await this._waitForCompositionEnd(manual ? 3000 : 1000);
+      const ended = await this._waitForCompositionEnd(manual ? 5000 : 1000);
       if (ended) {
         return true;
       }
-      if (!manual) {
-        return false;
+      if (manual) {
+        this._showSaveWaitingForCompositionNotification();
       }
-      this._endImeComposition();
-      return true;
+      return false;
     }
 
     async _finishSavePreparation(manual) {
@@ -777,6 +866,14 @@ define('xwiki-realtime-wysiwyg', [
         // The user pressed Ctrl+S / Done while a save was already in progress: tell them that their save request is
         // queued and will run once the current one completes.
         onSaveQueued: () => this._showSaveWaitingNotification(),
+        // The save had to be postponed (e.g. the user is composing an IME word) and will be retried automatically.
+        onSavePostponed: () => this._showSaveWaitingNotification(),
+        // The save couldn't be performed after several attempts. Tell the user explicitly that their changes are still
+        // in the editor (they were not saved), instead of letting them leave the page thinking that the save succeeded.
+        onSaveFailed: () => this._showSaveFailedNotification(),
+        // The content channel, used by the saver to verify that we have actually received the content that was saved by
+        // another client before telling the server that we have seen the new version (causal version gating).
+        getContentChainpad: () => this._connection.chainpad,
         // Before submitting the content, make sure that it is synchronized with the realtime document (e.g. apply the
         // remote changes that were deferred while the user was composing).
         beforeSubmit: options => this._prepareForSubmit(options),
@@ -801,6 +898,11 @@ define('xwiki-realtime-wysiwyg', [
     }
 
     async _resetContent() {
+      // The content is reloaded from the server (the user asked to reload, or the page was saved after a merge
+      // conflict was resolved). Leave the "protected mode" that is entered after a failed 3-way merge, so that the
+      // fresh content is pushed to the realtime session again; otherwise the collaboration would stay silent for the
+      // rest of the session.
+      this._exitMergeFailureProtection();
       const html = await $.get(xwikiDocument.getURL('get', $.param({
         xpage:'get',
         outputSyntax:'annotatedhtml',
@@ -809,6 +911,21 @@ define('xwiki-realtime-wysiwyg', [
         language: xwikiDocument.language
       })));
       this._hideChangesFromSaver(this._patchedEditor.setHTML(html, true));
+    }
+
+    /**
+     * Reset the state that prevents the editor from pushing / applying changes after a failed 3-way merge. This is
+     * called when the content is reloaded from the server, which is the only safe way to reconcile the local content
+     * with the changes that couldn't be merged.
+     */
+    _exitMergeFailureProtection() {
+      if (!this._connection.mergeFailed) {
+        return;
+      }
+      console.debug('Leaving the protected mode entered after a failed 3-way merge.');
+      this._connection.mergeFailed = false;
+      this._connection.pendingSync = null;
+      this._connection.lastAppliedContent = null;
     }
 
     async _hideChangesFromSaver(promise) {
@@ -1266,7 +1383,7 @@ define('xwiki-realtime-wysiwyg', [
       // Cleanup the connection data and prepare for the case the user decides to rejoin the realtime session.
       this._connection = {
         status: ConnectionStatus.DISCONNECTED,
-        composition: {starts: 0, ends: 0, updates: 0, remoteDeferred: 0, selectionRestoreSkipped: 0},
+        composition: {starts: 0, ends: 0, updates: 0, missingEnds: 0, remoteDeferred: 0, selectionRestoreSkipped: 0},
         remoteContentBeforeDisconnect: this._connection.remoteContentBeforeDisconnect,
         mergeFailed: false,
         pendingSync: null,

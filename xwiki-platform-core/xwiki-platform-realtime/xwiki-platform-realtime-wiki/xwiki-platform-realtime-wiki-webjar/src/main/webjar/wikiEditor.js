@@ -234,6 +234,15 @@ define('xwiki-realtime-wikiEditor', [
         userName: this.editorConfig.user.sessionId,
         network: info.network,
         channel: this.saverChannel,
+        // Only tell the server that we have seen a new version once the edited text is synchronized with the realtime
+        // document. Otherwise the server would skip its merge conflict detection and the next save could silently
+        // overwrite the changes of the other collaborators.
+        isContentInSync: () => this.isContentInSync(),
+        // Make sure the local changes are pushed (and acknowledged) before submitting the form.
+        beforeSubmit: () => this.beforeSubmit(),
+        // Used by the saver to check (causally) that we have received the content that was saved by another client
+        // before advancing the previous version.
+        getContentChainpad: () => this.chainpad,
         onStatusChange: this.toolbar.onSaveStatusChange.bind(this.toolbar),
         onCreateVersion: version => {
           version.author = Object.values(this.userData).find(
@@ -243,6 +252,37 @@ define('xwiki-realtime-wikiEditor', [
           this.toolbar.onCreateVersion(version);
         }
       }).toBeReady();
+    }
+
+    /**
+     * @returns {boolean} {@code true} if the edited text is synchronized with the realtime document
+     */
+    isContentInSync() {
+      if (!this.chainpad) {
+        // Not connected to the realtime session yet.
+        return true;
+      }
+      return this.canonicalize(this.editor.getValue()) === this.chainpad.getUserDoc();
+    }
+
+    /**
+     * Push the local changes to the realtime document and wait for them to be acknowledged before saving, so that the
+     * content we submit is the content that all the collaborators have. We never postpone the save here: for the wiki
+     * editor the content channel and the edited text are synchronized synchronously, and blocking the save would be
+     * worse than relying on the server side merge.
+     */
+    async beforeSubmit() {
+      if (!this.chainpad) {
+        return true;
+      }
+      this.onLocal();
+      this.chainpad.sync();
+      // Wait for the acknowledgement, but don't block the save forever if the content channel doesn't settle.
+      await Promise.race([
+        new Promise(resolve => this.chainpad.onSettle(resolve)),
+        new Promise(resolve => setTimeout(resolve, 3000))
+      ]);
+      return true;
     }
 
     async resetContent() {
