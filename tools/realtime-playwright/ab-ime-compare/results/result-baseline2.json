@@ -1,0 +1,457 @@
+{
+  "label": "baseline2",
+  "url": "http://localhost:8080/xwiki/bin/edit/Sandbox/AB-Baseline2?editor=wysiwyg",
+  "ref": "Sandbox/AB-Baseline2",
+  "tokens": 16,
+  "saveEvery": 4,
+  "users": [
+    {
+      "user": 1,
+      "prefix": "甲",
+      "tokens": [
+        "甲001词",
+        "甲002词",
+        "甲003词",
+        "甲004词",
+        "甲005词",
+        "甲006词",
+        "甲007词",
+        "甲008词",
+        "甲009词",
+        "甲010词",
+        "甲011词",
+        "甲012词",
+        "甲013词",
+        "甲014词",
+        "甲015词",
+        "甲016词"
+      ],
+      "typed": [
+        "甲001词",
+        "甲002词",
+        "甲003词",
+        "甲004词",
+        "甲005词",
+        "甲006词",
+        "甲007词",
+        "甲008词",
+        "甲009词",
+        "甲010词",
+        "甲011词",
+        "甲012词",
+        "甲013词",
+        "甲014词",
+        "甲015词",
+        "甲016词"
+      ],
+      "retries": [],
+      "saves": [
+        {
+          "afterToken": "甲004词",
+          "saved": false,
+          "conflict": false,
+          "attempts": 2,
+          "urlBefore": "http://localhost:8080/xwiki/bin/edit/Sandbox/AB-Baseline2?editor=wysiwyg",
+          "version": "8.1",
+          "missingSoFar": []
+        },
+        {
+          "afterToken": "甲008词",
+          "saved": true,
+          "conflict": false,
+          "attempts": 1,
+          "urlBefore": "http://localhost:8080/xwiki/bin/edit/Sandbox/AB-Baseline2?editor=wysiwyg",
+          "version": "10.1",
+          "missingSoFar": []
+        },
+        {
+          "afterToken": "甲012词",
+          "saved": true,
+          "conflict": false,
+          "attempts": 2,
+          "urlBefore": "http://localhost:8080/xwiki/bin/edit/Sandbox/AB-Baseline2?editor=wysiwyg",
+          "version": "14.1",
+          "missingSoFar": []
+        },
+        {
+          "afterToken": "甲016词",
+          "saved": true,
+          "conflict": false,
+          "attempts": 1,
+          "urlBefore": "http://localhost:8080/xwiki/bin/edit/Sandbox/AB-Baseline2?editor=wysiwyg",
+          "version": "16.1",
+          "missingSoFar": []
+        }
+      ],
+      "errors": [],
+      "finished": true
+    },
+    {
+      "user": 2,
+      "prefix": "乙",
+      "tokens": [
+        "乙001词",
+        "乙002词",
+        "乙003词",
+        "乙004词",
+        "乙005词",
+        "乙006词",
+        "乙007词",
+        "乙008词",
+        "乙009词",
+        "乙010词",
+        "乙011词",
+        "乙012词",
+        "乙013词",
+        "乙014词",
+        "乙015词",
+        "乙016词"
+      ],
+      "typed": [
+        "乙001词",
+        "乙002词",
+        "乙003词",
+        "乙004词",
+        "乙005词",
+        "乙006词",
+        "乙007词",
+        "乙008词",
+        "乙009词",
+        "乙010词",
+        "乙011词",
+        "乙012词",
+        "乙013词",
+        "乙014词",
+        "乙015词",
+        "乙016词"
+      ],
+      "retries": [],
+      "saves": [
+        {
+          "afterToken": "乙004词",
+          "saved": false,
+          "conflict": false,
+          "attempts": 2,
+          "urlBefore": "http://localhost:8080/xwiki/bin/edit/Sandbox/AB-Baseline2?editor=wysiwyg",
+          "version": "8.1",
+          "missingSoFar": []
+        },
+        {
+          "afterToken": "乙008词",
+          "saved": true,
+          "conflict": false,
+          "attempts": 2,
+          "urlBefore": "http://localhost:8080/xwiki/bin/edit/Sandbox/AB-Baseline2?editor=wysiwyg",
+          "version": "13.1",
+          "missingSoFar": []
+        },
+        {
+          "afterToken": "乙012词",
+          "saved": true,
+          "conflict": false,
+          "attempts": 1,
+          "urlBefore": "http://localhost:8080/xwiki/bin/edit/Sandbox/AB-Baseline2?editor=wysiwyg",
+          "version": "14.1",
+          "missingSoFar": []
+        },
+        {
+          "afterToken": "乙016词",
+          "saved": true,
+          "conflict": false,
+          "attempts": 1,
+          "urlBefore": "http://localhost:8080/xwiki/bin/edit/Sandbox/AB-Baseline2?editor=wysiwyg",
+          "version": "16.1",
+          "missingSoFar": [
+            "乙014词",
+            "乙015词",
+            "乙016词"
+          ]
+        }
+      ],
+      "errors": [],
+      "finished": true
+    },
+    {
+      "user": 3,
+      "prefix": "丙",
+      "tokens": [
+        "丙001词",
+        "丙002词",
+        "丙003词",
+        "丙004词",
+        "丙005词",
+        "丙006词",
+        "丙007词",
+        "丙008词",
+        "丙009词",
+        "丙010词",
+        "丙011词",
+        "丙012词",
+        "丙013词",
+        "丙014词",
+        "丙015词",
+        "丙016词"
+      ],
+      "typed": [
+        "丙001词",
+        "丙002词",
+        "丙003词",
+        "丙004词",
+        "丙005词",
+        "丙006词",
+        "丙007词",
+        "丙008词",
+        "丙009词",
+        "丙010词",
+        "丙011词",
+        "丙012词",
+        "丙013词",
+        "丙014词",
+        "丙015词",
+        "丙016词"
+      ],
+      "retries": [],
+      "saves": [
+        {
+          "afterToken": "丙004词",
+          "saved": true,
+          "conflict": false,
+          "attempts": 2,
+          "urlBefore": "http://localhost:8080/xwiki/bin/edit/Sandbox/AB-Baseline2?editor=wysiwyg",
+          "version": "5.1",
+          "missingSoFar": []
+        },
+        {
+          "afterToken": "丙008词",
+          "saved": true,
+          "conflict": false,
+          "attempts": 1,
+          "urlBefore": "http://localhost:8080/xwiki/bin/edit/Sandbox/AB-Baseline2?editor=wysiwyg",
+          "version": "7.1",
+          "missingSoFar": [
+            "丙005词",
+            "丙006词",
+            "丙007词",
+            "丙008词"
+          ]
+        },
+        {
+          "afterToken": "丙012词",
+          "saved": true,
+          "conflict": false,
+          "attempts": 2,
+          "urlBefore": "http://localhost:8080/xwiki/bin/edit/Sandbox/AB-Baseline2?editor=wysiwyg",
+          "version": "11.1",
+          "missingSoFar": []
+        },
+        {
+          "afterToken": "丙016词",
+          "saved": true,
+          "conflict": false,
+          "attempts": 1,
+          "urlBefore": "http://localhost:8080/xwiki/bin/edit/Sandbox/AB-Baseline2?editor=wysiwyg",
+          "version": "13.1",
+          "missingSoFar": []
+        }
+      ],
+      "errors": [],
+      "finished": true
+    },
+    {
+      "user": 4,
+      "prefix": "丁",
+      "tokens": [
+        "丁001词",
+        "丁002词",
+        "丁003词",
+        "丁004词",
+        "丁005词",
+        "丁006词",
+        "丁007词",
+        "丁008词",
+        "丁009词",
+        "丁010词",
+        "丁011词",
+        "丁012词",
+        "丁013词",
+        "丁014词",
+        "丁015词",
+        "丁016词"
+      ],
+      "typed": [
+        "丁001词",
+        "丁002词",
+        "丁003词",
+        "丁004词",
+        "丁005词",
+        "丁006词",
+        "丁007词",
+        "丁008词",
+        "丁009词",
+        "丁010词",
+        "丁011词",
+        "丁012词",
+        "丁013词",
+        "丁014词",
+        "丁015词",
+        "丁016词"
+      ],
+      "retries": [],
+      "saves": [
+        {
+          "afterToken": "丁004词",
+          "saved": true,
+          "conflict": false,
+          "attempts": 2,
+          "urlBefore": "http://localhost:8080/xwiki/bin/edit/Sandbox/AB-Baseline2?editor=wysiwyg",
+          "version": "5.1",
+          "missingSoFar": []
+        },
+        {
+          "afterToken": "丁008词",
+          "saved": true,
+          "conflict": false,
+          "attempts": 1,
+          "urlBefore": "http://localhost:8080/xwiki/bin/edit/Sandbox/AB-Baseline2?editor=wysiwyg",
+          "version": "7.1",
+          "missingSoFar": []
+        },
+        {
+          "afterToken": "丁012词",
+          "saved": true,
+          "conflict": false,
+          "attempts": 1,
+          "urlBefore": "http://localhost:8080/xwiki/bin/edit/Sandbox/AB-Baseline2?editor=wysiwyg",
+          "version": "8.1",
+          "missingSoFar": []
+        },
+        {
+          "afterToken": "丁016词",
+          "saved": true,
+          "conflict": false,
+          "attempts": 1,
+          "urlBefore": "http://localhost:8080/xwiki/bin/edit/Sandbox/AB-Baseline2?editor=wysiwyg",
+          "version": "10.1",
+          "missingSoFar": [
+            "丁013词",
+            "丁014词",
+            "丁015词",
+            "丁016词"
+          ]
+        }
+      ],
+      "errors": [],
+      "finished": true
+    },
+    {
+      "user": 5,
+      "prefix": "戊",
+      "tokens": [
+        "戊001词",
+        "戊002词",
+        "戊003词",
+        "戊004词",
+        "戊005词",
+        "戊006词",
+        "戊007词",
+        "戊008词",
+        "戊009词",
+        "戊010词",
+        "戊011词",
+        "戊012词",
+        "戊013词",
+        "戊014词",
+        "戊015词",
+        "戊016词"
+      ],
+      "typed": [
+        "戊001词",
+        "戊002词",
+        "戊003词",
+        "戊004词",
+        "戊005词",
+        "戊006词",
+        "戊007词",
+        "戊008词",
+        "戊009词",
+        "戊010词",
+        "戊011词",
+        "戊012词",
+        "戊013词",
+        "戊014词",
+        "戊015词",
+        "戊016词"
+      ],
+      "retries": [],
+      "saves": [
+        {
+          "afterToken": "戊004词",
+          "saved": true,
+          "conflict": false,
+          "attempts": 1,
+          "urlBefore": "http://localhost:8080/xwiki/bin/edit/Sandbox/AB-Baseline2?editor=wysiwyg",
+          "version": "2.1",
+          "missingSoFar": []
+        },
+        {
+          "afterToken": "戊008词",
+          "saved": true,
+          "conflict": false,
+          "attempts": 1,
+          "urlBefore": "http://localhost:8080/xwiki/bin/edit/Sandbox/AB-Baseline2?editor=wysiwyg",
+          "version": "3.1",
+          "missingSoFar": []
+        },
+        {
+          "afterToken": "戊012词",
+          "saved": true,
+          "conflict": false,
+          "attempts": 1,
+          "urlBefore": "http://localhost:8080/xwiki/bin/edit/Sandbox/AB-Baseline2?editor=wysiwyg",
+          "version": "4.1",
+          "missingSoFar": [
+            "戊005词",
+            "戊006词",
+            "戊007词",
+            "戊008词"
+          ]
+        },
+        {
+          "afterToken": "戊016词",
+          "saved": true,
+          "conflict": false,
+          "attempts": 1,
+          "urlBefore": "http://localhost:8080/xwiki/bin/edit/Sandbox/AB-Baseline2?editor=wysiwyg",
+          "version": "6.1",
+          "missingSoFar": [
+            "戊005词",
+            "戊006词",
+            "戊007词",
+            "戊008词"
+          ]
+        }
+      ],
+      "errors": [],
+      "finished": true
+    }
+  ],
+  "startedAt": "2026-11-25T03:17:32.881Z",
+  "finishedAt": "2026-11-25T03:19:01.278Z",
+  "final": {
+    "version": "16.1",
+    "contentLength": 506,
+    "missing": [
+      "乙014词",
+      "乙015词",
+      "乙016词",
+      "戊005词",
+      "戊006词",
+      "戊007词",
+      "戊008词"
+    ],
+    "present": 73,
+    "total": 80
+  },
+  "fatal": null,
+  "durationMs": 76609
+}
