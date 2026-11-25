@@ -75,6 +75,14 @@ define('xwiki-realtime-wysiwyg', [
   // How many times the IME composition safety net can be re-armed while the editor still has the focus.
   const COMPOSITION_MAX_WATCHDOG_COUNT = 4;
 
+  // An IME commits once per word, so reconciling the local and remote content after every word is expensive on large
+  // pages. When the user keeps typing (a new composition starts shortly after the previous one ended) we wait a bit
+  // longer before reconciling, so that a burst of words results in a single reconciliation. The longer delay is only
+  // used while the user is actively composing; a new composition cancels the pending reconciliation anyway.
+  const COMPOSITION_RESUME_DELAY = 500;
+  const COMPOSITION_RESUME_BURST_DELAY = 1500;
+  const COMPOSITION_BURST_WINDOW = 2000;
+
   class RealtimeEditor {
     constructor(editor, realtimeContext) {
       this._editor = editor;
@@ -131,7 +139,7 @@ define('xwiki-realtime-wysiwyg', [
       // Short grace period after the last composition before the sync is resumed, so that a burst of IME commits
       // (one per word) results in a single reconciliation instead of one per word.
       this._compositionResume = null;
-      this._compositionResumeDelay = 500;
+      this._lastCompositionEndAt = 0;
       // Safety net: a browser can abort a composition without firing `compositionend` (e.g. when the composed DOM
       // node is replaced, or when the composition is cancelled on focus loss), so never stay paused forever.
       this._compositionWatchdog = null;
@@ -453,6 +461,14 @@ define('xwiki-realtime-wysiwyg', [
      * than the original 250ms because some IMEs fire compositionend between words / candidate selections.
      */
     _scheduleCompositionResume() {
+      const now = Date.now();
+      if (now - this._lastCompositionEndAt < COMPOSITION_BURST_WINDOW) {
+        // The user is typing a burst of words: coalesce the reconciliations.
+        this._compositionResumeDelay = COMPOSITION_RESUME_BURST_DELAY;
+      } else {
+        this._compositionResumeDelay = COMPOSITION_RESUME_DELAY;
+      }
+      this._lastCompositionEndAt = now;
       this._clearCompositionResume();
       this._compositionResume = setTimeout(this._endImeComposition.bind(this), this._compositionResumeDelay);
     }
@@ -528,7 +544,13 @@ define('xwiki-realtime-wysiwyg', [
         this._connection.deferredUserDataUpdate = false;
         this._onUserDataChange();
       }
-      this._trackPendingSync(this._resumeRealtimeSync());
+      this._trackPendingSync(this._resumeRealtimeSync().then(() => {
+        // Push the committed composition. The local content is not pushed while composing (it would send the raw
+        // pinyin) and the reconciliation may have been a no-op if the sync wasn't paused.
+        if (!this._connection.mergeFailed) {
+          this._onLocal();
+        }
+      }));
     }
 
     /**
@@ -1138,6 +1160,13 @@ define('xwiki-realtime-wysiwyg', [
         // the remote changes, so wait for the user to save (the server will merge) and reload the page.
         return;
       }
+      if (this._isComposing) {
+        // Never push the content while an IME composition is in progress: the composed DOM contains the raw pinyin,
+        // which must not be sent to the other collaborators. The content is pushed when the composition ends (see
+        // _endImeComposition). Mark it as dirty so that the save status stays accurate.
+        this._saver?.contentModifiedLocally();
+        return;
+      }
       if (this._connection.status !== ConnectionStatus.CONNECTED) {
         if (this._isComposing) {
           // The content is changing while the realtime sync is paused during an IME composition. Mark the content as
@@ -1419,6 +1448,7 @@ define('xwiki-realtime-wysiwyg', [
         return;
       }
       this._setConnectionStatus(ConnectionStatus.CONNECTED);
+      this._connection.resumes = (this._connection.resumes || 0) + 1;
       await this._reconcileAfterPause();
       // The local content is now synchronized with the realtime document, so it's safe to tell the other clients (and
       // the server, on save) that we have seen the latest version.

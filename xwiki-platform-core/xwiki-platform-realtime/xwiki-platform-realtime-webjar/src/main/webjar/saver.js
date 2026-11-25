@@ -72,10 +72,16 @@ define('xwiki-realtime-saver', [
   // channel advances.
   const MAX_CONTENT_CHANNEL_WALK = 5000;
 
-  // Fallback (in milliseconds) after which the pending version is applied even if the content revision couldn't be
-  // confirmed. This is only meant to avoid a permanent stall (e.g. the content channel is broken); it's long enough
-  // for the normal synchronization to complete.
-  const VERSION_CONTENT_TIMEOUT = 30000;
+  // How long we keep waiting for the content channel to deliver the content of a saved version before giving up. We
+  // never advance the previous version without this confirmation: if we did, the server would skip its merge conflict
+  // detection and the next save could silently overwrite changes that we haven't received. Giving up means that the
+  // next save will rely on the server-side 3-way merge, which is safe (it can show a conflict modal, but never loses
+  // data silently).
+  const VERSION_CONFIRMATION_TIMEOUT = 60000;
+
+  // How long to wait before re-checking the pending version when the content hasn't been received yet. The delay grows
+  // up to VERSION_CHECK_MAX_INTERVAL to avoid polling too often on a stalled content channel.
+  const VERSION_CHECK_MAX_INTERVAL = 5000;
 
   // Grace period used when the client that saved the content didn't advertise the content revision (older version).
   const VERSION_LEGACY_DELAY = 600;
@@ -789,6 +795,10 @@ define('xwiki-realtime-saver', [
         //
         // The version is applied only after we actually received the content that was saved (see _applyPendingVersion),
         // which is checked against the content channel instead of waiting for a fixed delay.
+        if (this._pendingVersion?.number !== latestVersion) {
+          // A new version is pending: check it more often (the delay grows if the content doesn't arrive).
+          this._versionCheckDelay = VERSION_CHECK_INTERVAL;
+        }
         this._pendingVersion = {
           number: latestVersion,
           author: savedBy,
@@ -811,10 +821,13 @@ define('xwiki-realtime-saver', [
       if (this._versionTimer) {
         return;
       }
+      const delay = Math.min(this._versionCheckDelay || VERSION_CHECK_INTERVAL, VERSION_CHECK_MAX_INTERVAL);
       this._versionTimer = setTimeout(() => {
         this._versionTimer = null;
         this._applyPendingVersion();
-      }, VERSION_CHECK_INTERVAL);
+      }, delay);
+      // Back off: if the content of the saved version is still not received, don't check as often.
+      this._versionCheckDelay = Math.min(delay * 2, VERSION_CHECK_MAX_INTERVAL);
     }
 
     _clearVersionTimer() {
@@ -860,7 +873,8 @@ define('xwiki-realtime-saver', [
         this._clearVersionTimer();
         return;
       }
-      if (!this._isContentInSync() || !this._isPendingVersionContentReceived(pendingVersion)) {
+      const decision = this._getPendingVersionDecision(pendingVersion);
+      if (decision === 'wait') {
         // Either the editor content is not synchronized with the realtime document yet, or the content that was saved
         // with this version hasn't been received yet. Telling the server that we have seen this version in that state
         // would make it skip its merge conflict detection, and our next save could silently overwrite the changes
@@ -870,6 +884,18 @@ define('xwiki-realtime-saver', [
       }
       this._pendingVersion = null;
       this._clearVersionTimer();
+      this._versionCheckDelay = VERSION_CHECK_INTERVAL;
+      if (decision === 'drop') {
+        // We couldn't confirm that we have the content of this version. Don't advance the previous version: the next
+        // save will rely on the server-side 3-way merge (which is safe) instead of letting the server skip its
+        // conflict detection.
+        warn('The content of the saved version could not be confirmed in time. The previous version is not advanced; ' +
+          'the next save will use the server side merge.', {
+            version: pendingVersion.number,
+            contentRevision: pendingVersion.contentRevision
+          });
+        return;
+      }
       if (this._compareVersions(pendingVersion.number, xwikiDocument.version) <= 0) {
         return;
       }
@@ -877,29 +903,26 @@ define('xwiki-realtime-saver', [
     }
 
     /**
+     * Decide what to do with the pending version.
+     *
      * @param {Object} pendingVersion the version waiting to be applied
-     * @returns {boolean} {@code true} if the content that was saved with the given version has been received (or if we
-     *   can't check it because the client that saved it runs an older version and enough time has passed)
+     * @returns {string} {@code 'apply'} if the content of the saved version has been received, {@code 'drop'} if we
+     *   can't confirm it anymore, {@code 'wait'} if we should check again later
      */
-    _isPendingVersionContentReceived(pendingVersion) {
+    _getPendingVersionDecision(pendingVersion) {
+      if (!this._isContentInSync()) {
+        return 'wait';
+      }
       const elapsed = Date.now() - pendingVersion.since;
       if (!pendingVersion.contentRevision) {
         // The client that saved the content didn't advertise the content revision (it runs an older version). Give the
         // content channel some time to deliver the changes before advancing the version.
-        return elapsed >= VERSION_LEGACY_DELAY;
+        return elapsed >= VERSION_LEGACY_DELAY ? 'apply' : 'wait';
       }
       if (this._hasContentRevision(pendingVersion.contentRevision)) {
-        return true;
+        return 'apply';
       }
-      if (elapsed < VERSION_CONTENT_TIMEOUT) {
-        return false;
-      }
-      warn('The content of the saved version was not received in time. Advancing the previous version anyway.', {
-        version: pendingVersion.number,
-        contentRevision: pendingVersion.contentRevision,
-        elapsed
-      });
-      return true;
+      return elapsed >= VERSION_CONFIRMATION_TIMEOUT ? 'drop' : 'wait';
     }
 
     /**

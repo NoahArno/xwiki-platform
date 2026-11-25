@@ -351,6 +351,84 @@ try {
     await a.context.close();
     await b.context.close();
   }
+  // -------------------------------------------------------------------------
+  // Test 5: the previous version is never advanced when the content of the saved version can't be confirmed.
+  // -------------------------------------------------------------------------
+  {
+    const u = await newPage();
+    await openEditor(u);
+    const injected = await u.page.evaluate(() => {
+      const rt = Object.values(globalThis.CKEDITOR.instances)[0]._realtime.editor;
+      const saver = rt._saver;
+      // Pretend that the content of the saved version can never be confirmed.
+      saver._hasContentRevision = () => false;
+      saver._pendingVersion = {number: '999.1', author: 'bogus', contentRevision: 'bogus', since: Date.now()};
+      saver._applyPendingVersion();
+      return {
+        previousVersion: document.querySelector('[name=previousVersion]').value,
+        pending: !!saver._pendingVersion
+      };
+    });
+    await u.page.waitForTimeout(2000);
+    const waiting = await u.page.evaluate(() => {
+      const rt = Object.values(globalThis.CKEDITOR.instances)[0]._realtime.editor;
+      return {
+        previousVersion: document.querySelector('[name=previousVersion]').value,
+        pending: !!rt._saver._pendingVersion
+      };
+    });
+    check('The previous version is not advanced while the content is not confirmed',
+      waiting.previousVersion === injected.previousVersion && waiting.pending, {injected, waiting});
+
+    const dropped = await u.page.evaluate(() => {
+      const rt = Object.values(globalThis.CKEDITOR.instances)[0]._realtime.editor;
+      rt._saver._pendingVersion.since = Date.now() - 70000;
+      rt._saver._applyPendingVersion();
+      return {
+        previousVersion: document.querySelector('[name=previousVersion]').value,
+        pending: !!rt._saver._pendingVersion
+      };
+    });
+    check('An unconfirmed version is dropped after the timeout (never applied)',
+      dropped.previousVersion === injected.previousVersion && !dropped.pending, {dropped});
+    await u.context.close();
+  }
+
+  // -------------------------------------------------------------------------
+  // Test 6: a burst of IME words is coalesced into a single reconciliation and the text still reaches the realtime
+  // document.
+  // -------------------------------------------------------------------------
+  {
+    const u = await newPage();
+    await openEditor(u);
+    const words = [];
+    for (let i = 0; i < 6; i++) {
+      const word = `连打${i}${Date.now().toString().slice(-3)}`;
+      words.push(word);
+      await typeText(u.page, u.cdp, word, 120);
+      await u.page.waitForTimeout(150);
+    }
+    await u.page.waitForTimeout(4000);
+    const state = await u.page.evaluate(() => {
+      const rt = Object.values(globalThis.CKEDITOR.instances)[0]._realtime.editor;
+      return {
+        starts: rt._connection.composition.starts,
+        ends: rt._connection.composition.ends,
+        resumes: rt._connection.resumes || 0,
+        composing: rt._isComposing,
+        doc: rt._connection.chainpad.getUserDoc()
+      };
+    });
+    const lastWord = words.at(-1);
+    check('The typed burst reaches the realtime document', state.doc.includes(lastWord), {
+      lastWord, composing: state.composing
+    });
+    check('The burst is coalesced into few reconciliations', state.resumes < state.starts, {
+      starts: state.starts, ends: state.ends, resumes: state.resumes
+    });
+    await u.context.close();
+  }
+
 } catch (e) {
   results.push({name: 'fatal', passed: false, details: String(e && e.stack || e)});
   console.error('FATAL', e);
