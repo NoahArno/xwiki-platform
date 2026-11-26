@@ -594,6 +594,12 @@ define('xwiki-realtime-wysiwyg-patches', [
       if (this._incrementalTextApplies % VERIFICATION_INTERVAL !== 0) {
         return;
       }
+      if (typeof this.isComposing === 'function' && this.isComposing()) {
+        // The DOM contains the on-going composition, which is not part of the content that we have applied, so a full
+        // serialization would never match; the next verification (or the one triggered when the composition ends) will
+        // cover these updates.
+        return;
+      }
       const actualContent = this.getHyperJSON({force: true});
       if (actualContent !== expectedContent) {
         console.warn('The incremental text update produced a content that differs from the full serialization. ' +
