@@ -55,6 +55,11 @@ import com.xpn.xwiki.web.XWikiServletContext;
  * Serves {@code /xwiki/p/{code}} by redirecting to the canonical page URL, after checking that the current user is
  * allowed to view the page.
  * <p>
+ * The short link is also used as the address bar URL of the page it points to (see {@code htmlheader.vm}), which means
+ * a form without an explicit {@code action} posts to {@code /xwiki/p/{code}}. Since the short link is an alias of the
+ * page, safe methods (GET/HEAD) get a 302 while the other methods get a 307 redirect so that the method and the request
+ * body are preserved and handled by the canonical URL instead of being rejected.
+ * <p>
  * The short code is never exposed in the redirect target: when the user has no view right the servlet answers with a
  * 404 (or redirects to the login page for guests) instead of leaking the page path through the {@code Location}
  * header.
@@ -88,12 +93,6 @@ public class ShortLinkServlet extends HttpServlet
     protected void service(HttpServletRequest request, HttpServletResponse response)
         throws ServletException, IOException
     {
-        String method = request.getMethod();
-        if (!GET_METHOD.equals(method) && !HEAD_METHOD.equals(method)) {
-            response.sendError(HttpServletResponse.SC_METHOD_NOT_ALLOWED);
-            return;
-        }
-
         XWikiContext context = null;
         try {
             context = initializeXWikiContext(request, response);
@@ -154,7 +153,11 @@ public class ShortLinkServlet extends HttpServlet
     {
         String queryString = StringUtils.trimToNull(request.getQueryString());
         String url = toAbsolute(request, document.getExternalURL(VIEW_ACTION, queryString, context));
-        redirect(response, url);
+        if (HEAD_METHOD.equals(request.getMethod()) || GET_METHOD.equals(request.getMethod())) {
+            redirect(response, url);
+        } else {
+            redirectPreservingMethod(response, url);
+        }
     }
 
     private void redirectToLogin(HttpServletRequest request, HttpServletResponse response, XWikiContext context)
@@ -175,6 +178,25 @@ public class ShortLinkServlet extends HttpServlet
     {
         response.setStatus(HttpServletResponse.SC_FOUND);
         response.setHeader("Location", url);
+        setNoCacheHeaders(response);
+    }
+
+    /**
+     * Redirect while keeping the HTTP method and the request body (307), so that a form submitted to the short URL is
+     * then handled by the canonical page URL exactly as if the form had been submitted there.
+     *
+     * @param response the response to write the redirect to
+     * @param url the canonical page URL
+     */
+    private void redirectPreservingMethod(HttpServletResponse response, String url)
+    {
+        response.setStatus(HttpServletResponse.SC_TEMPORARY_REDIRECT);
+        response.setHeader("Location", url);
+        setNoCacheHeaders(response);
+    }
+
+    private void setNoCacheHeaders(HttpServletResponse response)
+    {
         response.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
         response.setHeader("Pragma", "no-cache");
         response.setDateHeader("Expires", 0);
@@ -186,8 +208,7 @@ public class ShortLinkServlet extends HttpServlet
         response.setStatus(HttpServletResponse.SC_NOT_FOUND);
         response.setContentType("text/html");
         response.setCharacterEncoding(StandardCharsets.UTF_8.name());
-        response.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
-        response.setHeader("X-Robots-Tag", "noindex");
+        setNoCacheHeaders(response);
         String homeURL = request.getContextPath() + "/";
         try (PrintWriter writer = response.getWriter()) {
             writer.write(String.format(NOT_FOUND_PAGE, homeURL));
