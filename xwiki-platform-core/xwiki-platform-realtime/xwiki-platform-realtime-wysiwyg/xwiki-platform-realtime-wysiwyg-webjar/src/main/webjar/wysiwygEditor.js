@@ -113,6 +113,8 @@ define('xwiki-realtime-wysiwyg', [
         status: ConnectionStatus.DISCONNECTED,
         // Diagnostic counters for IME composition handling. Visible in the console debug log at composition end.
         composition: {starts: 0, ends: 0, updates: 0, missingEnds: 0, remoteDeferred: 0, selectionRestoreSkipped: 0},
+        // Incremental text channel counters (diagnostics).
+        incremental: {applied: 0, fallback: 0},
         // Set when a 3-way merge failed. The local content is then kept as is (without pushing it, to avoid deleting
         // the remote changes) and the save relies on the server-side merge, which is why we must not advance the
         // previous version in this case.
@@ -376,76 +378,33 @@ define('xwiki-realtime-wysiwyg', [
     }
 
     _registerCompositionListeners() {
-      // A remote DOM patch replaces the text node that holds the in-progress composition, which makes the browser
-      // cancel the composition and commit incomplete text. That is why we pause the realtime sync while the user is
-      // composing; see the comment on _isComposing for why pausing is the only data-safe way to do this.
+      // A remote DOM patch that replaces the text node holding the in-progress composition makes the browser cancel the
+      // composition and commit incomplete text. Remote changes that only modify other text nodes are applied directly
+      // (see _onRemote) without touching the composition; the others are deferred until the composition ends.
       //
       // The listeners are attached only to the document that owns the editor's content wrapper: in standalone edit
       // mode that is the editor iframe's document, in in-place edit mode it is the main document. Listening on the
       // main document unconditionally would also catch compositions happening in unrelated fields (page title, edit
-      // summary, macro / link dialogs) and would wrongly pause the editor's remote updates.
+      // summary, macro / link dialogs) and would wrongly defer the editor's remote updates.
       const contentWrapper = this._editor.getContentWrapper();
       const compositionTarget = contentWrapper ? contentWrapper.ownerDocument : document;
-
-      const onCompositionStart = () => {
-        this._connection.composition.starts++;
-        // The editor content is about to change without passing through the normal local change path, so don't keep
-        // a serialization that may become stale during the composition.
-        this._patchedEditor.invalidateCache();
-        // The user is composing again: cancel a pending resume and stay paused.
-        this._clearCompositionResume();
-        if (!this._isComposing) {
-          this._isComposing = true;
-          this._pauseRealtimeSync();
-        }
-        // Some IMEs fire start/end repeatedly while the user keeps composing, so (re)arm the safety net each time.
-        this._compositionWatchdogCount = 0;
-        this._clearCompositionWatchdog();
-        this._compositionWatchdog = setTimeout(this._onCompositionWatchdog.bind(this), this._compositionMaxDelay);
+      const handlers = {
+        compositionstart: this._onCompositionStart.bind(this),
+        compositionupdate: this._onCompositionUpdate.bind(this),
+        compositionend: this._onCompositionEnd.bind(this),
+        input: this._onCompositionFallbackInput.bind(this)
       };
-
-      const onCompositionEnd = () => {
-        if (!this._isComposing) {
-          return;
-        }
-        this._connection.composition.ends++;
-        this._scheduleCompositionResume();
-      };
-
-      // Safety net for the browsers (and IMEs) that don't fire compositionend when the composition is replaced by a
-      // plain text insertion, which happens for instance when the user types words quickly: a new composition can start
-      // before the previous one ended, and the last commit only produces a regular input event. Without this fallback
-      // the editor would stay paused (no remote change applied and no local change pushed) for a long time, which is
-      // one of the causes of the "typing is slow and characters get lost" feedback.
-      const onCompositionFallbackInput = event => {
-        if (this._isComposing && event.isComposing === false) {
-          this._connection.composition.missingEnds++;
-          this._scheduleCompositionResume();
-        }
-      };
-
-      const onCompositionUpdate = () => {
-        if (!this._isComposing) {
-          return;
-        }
-        this._connection.composition.updates++;
-        // Keep the composition protected as long as the IME keeps updating the composition string. This makes the
-        // safety net (for a missing compositionend) independent of how long the user takes to compose.
-        this._clearCompositionWatchdog();
-        this._compositionWatchdog = setTimeout(this._onCompositionWatchdog.bind(this), this._compositionMaxDelay);
-      };
-
-      compositionTarget.addEventListener('compositionstart', onCompositionStart);
-      compositionTarget.addEventListener('compositionupdate', onCompositionUpdate);
-      compositionTarget.addEventListener('compositionend', onCompositionEnd);
+      compositionTarget.addEventListener('compositionstart', handlers.compositionstart);
+      compositionTarget.addEventListener('compositionupdate', handlers.compositionupdate);
+      compositionTarget.addEventListener('compositionend', handlers.compositionend);
       // Use the capture phase to be notified even if the editor stops the propagation of the input event.
-      compositionTarget.addEventListener('input', onCompositionFallbackInput, true);
+      compositionTarget.addEventListener('input', handlers.input, true);
       this._connection.listeners.push({
         removeListener: () => {
-          compositionTarget.removeEventListener('compositionstart', onCompositionStart);
-          compositionTarget.removeEventListener('compositionupdate', onCompositionUpdate);
-          compositionTarget.removeEventListener('compositionend', onCompositionEnd);
-          compositionTarget.removeEventListener('input', onCompositionFallbackInput, true);
+          compositionTarget.removeEventListener('compositionstart', handlers.compositionstart);
+          compositionTarget.removeEventListener('compositionupdate', handlers.compositionupdate);
+          compositionTarget.removeEventListener('compositionend', handlers.compositionend);
+          compositionTarget.removeEventListener('input', handlers.input, true);
           // Don't resume here: the session teardown path already handles the paused state (see _onAbort).
           this._isComposing = false;
           this._clearCompositionTimers();
@@ -453,17 +412,61 @@ define('xwiki-realtime-wysiwyg', [
       });
     }
 
+    _onCompositionStart() {
+      this._connection.composition.starts++;
+      // The editor content is about to change without passing through the normal local change path, so don't keep a
+      // serialization that may become stale during the composition.
+      this._patchedEditor.invalidateCache();
+      // The user is composing again: cancel a pending resume.
+      this._clearCompositionResume();
+      // Don't pause the whole synchronization: only the remote changes that touch the composition (or that are not
+      // simple text changes) are deferred, at the time they are received (see _onRemote).
+      this._isComposing = true;
+      // Some IMEs fire start/end repeatedly while the user keeps composing, so (re)arm the safety net each time.
+      this._compositionWatchdogCount = 0;
+      this._armCompositionWatchdog();
+    }
+
+    _onCompositionEnd() {
+      if (!this._isComposing) {
+        return;
+      }
+      this._connection.composition.ends++;
+      this._scheduleCompositionResume();
+    }
+
+    /**
+     * Safety net for the browsers (and IMEs) that don't fire compositionend when the composition is replaced by a plain
+     * text insertion, which happens for instance when the user types words quickly: a new composition can start before
+     * the previous one ended, and the last commit only produces a regular input event.
+     */
+    _onCompositionFallbackInput(event) {
+      if (this._isComposing && event.isComposing === false) {
+        this._connection.composition.missingEnds++;
+        this._scheduleCompositionResume();
+      }
+    }
+
+    _onCompositionUpdate() {
+      if (!this._isComposing) {
+        return;
+      }
+      this._connection.composition.updates++;
+      // Keep the composition protected as long as the IME keeps updating the composition string. This makes the safety
+      // net (for a missing compositionend) independent of how long the user takes to compose.
+      this._armCompositionWatchdog();
+    }
+
     /**
      * Resume the realtime synchronization once the user has stopped composing for a short while. An IME commits once
-     * per word, so resuming immediately would reconcile (and push) once per word, which is exactly the amplification
-     * that makes typing lag grow with the number of editors. This grace period coalesces a burst of commits into a
-     * single reconciliation while keeping the composition itself protected the whole time. We use a longer grace period
-     * than the original 250ms because some IMEs fire compositionend between words / candidate selections.
+     * per word, so resuming immediately would reconcile and push once per word, which is exactly the amplification that
+     * makes typing lag grow with the number of editors. This grace period coalesces a burst of commits into a single
+     * reconciliation. When the user keeps typing we wait a bit longer, so that a burst of words results in a single
+     * reconciliation (a new composition cancels the pending resume anyway).
      */
     _scheduleCompositionResume() {
       const now = Date.now();
       if (now - this._lastCompositionEndAt < COMPOSITION_BURST_WINDOW) {
-        // The user is typing a burst of words: coalesce the reconciliations.
         this._compositionResumeDelay = COMPOSITION_RESUME_BURST_DELAY;
       } else {
         this._compositionResumeDelay = COMPOSITION_RESUME_DELAY;
@@ -471,6 +474,11 @@ define('xwiki-realtime-wysiwyg', [
       this._lastCompositionEndAt = now;
       this._clearCompositionResume();
       this._compositionResume = setTimeout(this._endImeComposition.bind(this), this._compositionResumeDelay);
+    }
+
+    _armCompositionWatchdog() {
+      this._clearCompositionWatchdog();
+      this._compositionWatchdog = setTimeout(this._onCompositionWatchdog.bind(this), this._compositionMaxDelay);
     }
 
     _clearCompositionWatchdog() {
@@ -1237,32 +1245,61 @@ define('xwiki-realtime-wysiwyg', [
         // discard the local changes.
         return;
       }
-      if (this._isComposing) {
-        // Never apply a remote patch while the user is composing: replacing the text node or moving the selection
-        // cancels the composition and commits the raw pinyin. Make sure the sync stays paused; the composition end
-        // handler will resume it and apply the latest remote content through the 3-way merge.
-        if (this._connection.status === ConnectionStatus.CONNECTED) {
-          this._pauseRealtimeSync();
-        }
-        this._connection.composition.remoteDeferred++;
-        this._connection.deferredRemote = true;
-        return;
-      }
-      if (this._connection.status !== ConnectionStatus.CONNECTED) {
-        return;
-      }
 
-      // Note: while the user is composing, the realtime sync is PAUSED, so the check above already prevents the
-      // remote DOM patch from being applied (and therefore from cancelling the composition).
+      const remoteContent = info.realtime.getUserDoc();
+      console.debug("Received remote content: " + contentForLog(remoteContent));
+
+      if (this._applyIncrementalRemote(remoteContent)) {
+        return;
+      }
+      if (this._isComposing) {
+        // The remote change touches the text being composed, or it is not a simple text change: replacing the text node
+        // or moving the selection would cancel the composition and commit the raw pinyin.
+        this._deferRemoteDuringComposition();
+        return;
+      }
+      if (this._connection.status === ConnectionStatus.CONNECTED) {
+        await this._applyRemoteContent(remoteContent);
+      }
+    }
+
+    /**
+     * Apply the remote change through the incremental text channel if possible.
+     *
+     * @param {string} remoteContent the new remote content
+     * @returns {boolean} {@code true} if the change has been applied
+     */
+    _applyIncrementalRemote(remoteContent) {
+      if (this._connection.status !== ConnectionStatus.CONNECTED ||
+        !this._patchedEditor.tryApplyTextOnlyChange(this._connection.lastAppliedContent, remoteContent)) {
+        this._connection.incremental.fallback++;
+        return false;
+      }
+      this._connection.incremental.applied++;
+      this._afterRemoteApplied(remoteContent, /* fast */ true);
+      return true;
+    }
+
+    /**
+     * Pause the synchronization until the composition ends, because the remote change can't be applied without
+     * cancelling it. The content that we have applied is the base of the 3-way merge performed when the composition
+     * ends.
+     */
+    _deferRemoteDuringComposition() {
+      if (this._connection.status === ConnectionStatus.CONNECTED) {
+        this._pauseRealtimeSync();
+        this._connection.remoteContentBeforeDisconnect = this._connection.lastAppliedContent;
+      }
+      this._connection.composition.remoteDeferred++;
+      this._connection.deferredRemote = true;
+    }
+
+    async _applyRemoteContent(remoteContent) {
       // We have to pause the realtime sync while we apply remote changes because reloading the content (e.g. when a
       // rendering macro is inserted or updated) and restoring the selection are asynchronous operations (macros have to
       // be rendered server-side and selection restore uses a Web Worker to perform the diff).
       this._pauseRealtimeSync();
-
       try {
-        let remoteContent = info.realtime.getUserDoc();
-        console.debug("Received remote content: " + contentForLog(remoteContent));
-
         // Build a DOM from HyperJSON, diff and patch the editor, then wait for the widgets to be ready (in case they
         // had to be reloaded, e.g. rendering macros have to be rendered server-side).
         await this._patchedEditor.setHyperJSON(remoteContent);
@@ -1272,8 +1309,12 @@ define('xwiki-realtime-wysiwyg', [
       }
     }
 
-    _afterRemoteApplied(remoteContent) {
+    _afterRemoteApplied(remoteContent, fast) {
       this._connection.lastAppliedContent = remoteContent;
+      if (fast) {
+        this._afterIncrementalRemoteApplied(remoteContent);
+        return;
+      }
       // Saving the remote change in the edit history also serializes the content, so reuse the result instead of
       // serializing the (possibly large) content a second time. Without the edit history we have to serialize the
       // content ourselves in order to detect any difference between what the editor actually contains and the remote
@@ -1314,6 +1355,25 @@ define('xwiki-realtime-wysiwyg', [
       } else {
         this._connection.deferredUserDataUpdate = true;
       }
+    }
+
+    /**
+     * Update the edit history and the collaborators' carets after an incremental text update. The DOM has already been
+     * updated (and the content cached) by the fast path.
+     *
+     * @param {string} remoteContent the new remote content
+     */
+    _afterIncrementalRemoteApplied(remoteContent) {
+      if (this._isComposing) {
+        // Never touch the DOM (selection markers, history) while the user is composing: this is done when the
+        // composition ends.
+        this._connection.deferredRemoteHistory = true;
+        this._connection.deferredUserDataUpdate = true;
+        return;
+      }
+      this._connection.editHistory?.saveState(/* local change */ false);
+      this._patchedEditor.setCachedHyperJSON(remoteContent);
+      this._onUserDataChange();
     }
 
     _onConnectionChange(info) {
@@ -1413,6 +1473,8 @@ define('xwiki-realtime-wysiwyg', [
       this._connection = {
         status: ConnectionStatus.DISCONNECTED,
         composition: {starts: 0, ends: 0, updates: 0, missingEnds: 0, remoteDeferred: 0, selectionRestoreSkipped: 0},
+        // Incremental text channel counters (diagnostics).
+        incremental: {applied: 0, fallback: 0},
         remoteContentBeforeDisconnect: this._connection.remoteContentBeforeDisconnect,
         mergeFailed: false,
         pendingSync: null,

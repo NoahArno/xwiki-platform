@@ -29,7 +29,15 @@ define('xwiki-realtime-wysiwyg-patches', [
 ) {
   'use strict';
 
+  // Maximum number of text nodes that can be changed by a single incremental update. A remote typing burst changes
+  // one or two text nodes; a larger number means that the change is not a simple text edit.
+  const MAX_TEXT_CHANGES = 64;
+
+  // How often (in number of incremental updates) the result is verified against a full serialization.
+  const VERIFICATION_INTERVAL = 20;
+
   class Patches {
+
     // We can't use private fields currently because neither JSHit nor Closure Compiler support them.
     // See https://github.com/jshint/jshint/issues/3361
     // See https://github.com/google/closure-compiler/issues/2731
@@ -45,6 +53,15 @@ define('xwiki-realtime-wysiwyg-patches', [
       // whenever the editor content changes (locally or remotely), so it can safely be reused for read-only
       // operations (comparisons, merges, undo history snapshots).
       this._hyperJSONCache = null;
+      // Incremental text channel (see the "增量文本通道" design doc). A remote change that only modifies text nodes is
+      // applied directly to the corresponding DOM text nodes, without re-parsing the whole HyperJSON and diffing the
+      // whole DOM. This is much faster and it allows applying remote changes while the user is composing an IME word,
+      // as long as the composition itself is not touched.
+      this._incrementalTextDisabled = false;
+      this._incrementalTextApplies = 0;
+      // Why the last incremental update was not applied (diagnostics, useful for the rollout telemetry).
+      this._incrementalTextFailure = null;
+      this._incrementalTextFailureDetail = null;
       this._filters = [
         change => {
           // Reject any change made directly to the root node (i.e. the editor content wrapper) because it may break the
@@ -325,6 +342,268 @@ define('xwiki-realtime-wysiwyg-patches', [
         this._hyperJSONCache = hyperJSON;
       }
       return hyperJSON;
+    }
+
+    /**
+     * @returns {boolean} {@code true} if the incremental text channel is enabled
+     */
+    isIncrementalTextEnabled() {
+      return !this._incrementalTextDisabled && globalThis.REALTIME_INCREMENTAL_TEXT !== false;
+    }
+
+    /**
+     * Apply a remote content change by only updating the text nodes that have changed. This avoids re-parsing the whole
+     * HyperJSON, diffing the whole DOM and restoring the selection (which costs tens of milliseconds on large pages),
+     * and it doesn't touch the text node the user may be currently composing, so the change can be applied without
+     * pausing the real-time synchronization during an IME composition.
+     *
+     * The fast path is used only when the structure of the content is unchanged and the DOM of every modified text node
+     * still matches the previous content. Otherwise the caller must fall back to the regular (full) update.
+     *
+     * @param {string} previousContent the content that the editor currently reflects (the last applied remote content)
+     * @param {string} nextContent the new remote content
+     * @returns {boolean} {@code true} if the change was applied
+     */
+    tryApplyTextOnlyChange(previousContent, nextContent) {
+      const changes = this._getIncrementalChanges(previousContent, nextContent);
+      if (!changes) {
+        return false;
+      }
+      const targets = this._resolveTextTargets(changes);
+      if (!targets) {
+        this._incrementalTextFailure = 'dom-mismatch';
+        return false;
+      }
+      this._incrementalTextFailure = null;
+      targets.forEach(target => {
+        target.node.nodeValue = target.newValue;
+      });
+      this._adjustSelectionForTextChanges(targets);
+      // The editor content is now the new remote content.
+      this._hyperJSONCache = nextContent;
+      this._incrementalTextApplies++;
+      this._verifyIncrementalText(nextContent);
+      return true;
+    }
+
+    /**
+     * Compute the text changes between the content that the editor currently reflects and the new remote content.
+     *
+     * @param {string} previousContent the content that the editor currently reflects
+     * @param {string} nextContent the new remote content
+     * @returns {Array<Object>|null} the text changes, or {@code null} if the fast path can't be used
+     */
+    _getIncrementalChanges(previousContent, nextContent) {
+      if (!this.isIncrementalTextEnabled()) {
+        this._incrementalTextFailure = 'disabled';
+        return null;
+      }
+      if (typeof previousContent !== 'string' || typeof nextContent !== 'string' ||
+        previousContent === nextContent) {
+        this._incrementalTextFailure = 'no-base';
+        return null;
+      }
+      let previousModel, nextModel;
+      try {
+        previousModel = JSON.parse(previousContent);
+        nextModel = JSON.parse(nextContent);
+      } catch (e) {
+        this._incrementalTextFailure = 'invalid-content';
+        return null;
+      }
+      const changes = [];
+      if (!this._collectTextChanges(previousModel, nextModel, [], changes)) {
+        this._incrementalTextFailure = 'structure-changed';
+        return null;
+      }
+      if (!changes.length) {
+        this._incrementalTextFailure = 'no-change';
+        return null;
+      }
+      return changes;
+    }
+
+    /**
+     * Resolve and validate the DOM text nodes corresponding to the given changes. Nothing is modified.
+     *
+     * @param {Array<Object>} changes the text changes
+     * @returns {Array<Object>|null} the resolved targets, or {@code null} if the change can't be applied incrementally
+     */
+    _resolveTextTargets(changes) {
+      const root = this._editor.getContentWrapper();
+      if (!root) {
+        return null;
+      }
+      const targets = [];
+      for (const change of changes) {
+        const node = change.path.reduce((parent, index) => parent?.childNodes?.[index], root);
+        // The DOM must still match the content that we have applied for every modified text node: otherwise the editor
+        // content has diverged (e.g. the user typed in it) and the regular update must be used.
+        if (!node || node.nodeType !== Node.TEXT_NODE || node.nodeValue !== change.oldValue) {
+          return null;
+        }
+        targets.push({node, oldValue: change.oldValue, newValue: change.newValue});
+      }
+      return targets;
+    }
+
+    /**
+     * Collect the text node changes between two content models.
+     *
+     * @param {Object} previous the previous content model
+     * @param {Object} next the new content model
+     * @param {Array<number>} path the path of the current node
+     * @param {Array<Object>} changes the list of changes found so far
+     * @returns {boolean} {@code false} if the content structure changed (in which case the fast path can't be used)
+     */
+    _collectTextChanges(previous, next, path, changes) {
+      if (typeof previous === 'string' || typeof next === 'string') {
+        return this._collectTextLeafChange(previous, next, path, changes);
+      }
+      if (!this._hasSameStructure(previous, next)) {
+        this._incrementalTextFailureDetail = this._describeStructureDifference(previous, next, path);
+        return false;
+      }
+      return previous[2].every((child, index) =>
+        this._collectTextChanges(child, next[2][index], [...path, index], changes));
+    }
+
+    /**
+     * Describe the first structural difference, for diagnostics.
+     *
+     * @param {Object} previous the previous content model node
+     * @param {Object} next the new content model node
+     * @param {Array<number>} path the path of the node
+     * @returns {string} a short description of the difference
+     */
+    _describeStructureDifference(previous, next, path) {
+      const describe = node => Array.isArray(node) ?
+        `${node[0]}[${Array.isArray(node[2]) ? node[2].length : '?'}]` : typeof node;
+      return `${path.join('/')}: ${describe(previous)} != ${describe(next)}`;
+    }
+
+    /**
+     * @param {Object} previous the previous content model node
+     * @param {Object} next the new content model node
+     * @returns {boolean} {@code true} if the two nodes have the same tag, attributes and number of children
+     */
+    _hasSameStructure(previous, next) {
+      if (!Array.isArray(previous) || !Array.isArray(next) || previous.length !== next.length) {
+        return false;
+      }
+      const previousChildren = previous[2];
+      const nextChildren = next[2];
+      return previous[0] === next[0] && this._sameAttributes(previous[1], next[1]) &&
+        Array.isArray(previousChildren) && Array.isArray(nextChildren) &&
+        previousChildren.length === nextChildren.length;
+    }
+
+    /**
+     * @param {Object} previous the previous text node
+     * @param {Object} next the new text node
+     * @param {Array<number>} path the path of the text node
+     * @param {Array<Object>} changes the list of changes found so far
+     * @returns {boolean} {@code false} if the change can't be applied incrementally
+     */
+    _collectTextLeafChange(previous, next, path, changes) {
+      if (typeof previous !== 'string' || typeof next !== 'string') {
+        return false;
+      }
+      if (previous === next) {
+        return true;
+      }
+      changes.push({path, oldValue: previous, newValue: next});
+      return changes.length <= MAX_TEXT_CHANGES;
+    }
+
+    /**
+     * @param {Object} previous the previous attributes
+     * @param {Object} next the new attributes
+     * @returns {boolean} {@code true} if the attributes are the same
+     */
+    _sameAttributes(previous, next) {
+      if (previous === next) {
+        return true;
+      }
+      if (!previous || !next || typeof previous !== 'object' || typeof next !== 'object') {
+        return false;
+      }
+      const previousKeys = Object.keys(previous);
+      const nextKeys = Object.keys(next);
+      return previousKeys.length === nextKeys.length && previousKeys.every(key => previous[key] === next[key]);
+    }
+
+    /**
+     * Move the caret / selection with the text changes, so that it stays at the same logical position.
+     *
+     * @param {Element} root the content wrapper
+     * @param {Array<Object>} targets the text nodes that have been updated
+     */
+    _adjustSelectionForTextChanges(targets) {
+      const document = targets[0]?.node?.ownerDocument;
+      const selection = document?.getSelection?.();
+      if (!selection || !selection.rangeCount) {
+        return;
+      }
+      const targetsByNode = new Map(targets.map(target => [target.node, target]));
+      for (let i = 0; i < selection.rangeCount; i++) {
+        this._adjustRange(selection.getRangeAt(i), targetsByNode);
+      }
+    }
+
+    /**
+     * @param {Range} range the range to adjust
+     * @param {Map} targetsByNode the updated text nodes
+     */
+    _adjustRange(range, targetsByNode) {
+      const start = this._adjustBoundary(range.startContainer, range.startOffset, targetsByNode);
+      const end = this._adjustBoundary(range.endContainer, range.endOffset, targetsByNode);
+      if (!start && !end) {
+        return;
+      }
+      try {
+        range.setStart(start?.node || range.startContainer, start?.offset ?? range.startOffset);
+        range.setEnd(end?.node || range.endContainer, end?.offset ?? range.endOffset);
+      } catch (e) {
+        // The range is not valid anymore (e.g. the selection is not inside the edited content); leave it untouched.
+      }
+    }
+
+    /**
+     * @param {Node} container the boundary container
+     * @param {number} offset the boundary offset
+     * @param {Map} targetsByNode the updated text nodes
+     * @returns {Object|null} the new boundary, or {@code null} if the boundary is not affected
+     */
+    _adjustBoundary(container, offset, targetsByNode) {
+      const target = targetsByNode.get(container);
+      if (!target) {
+        return null;
+      }
+      const newOffset = this._getUpdatedTextOffset(offset, target.oldValue, target.newValue);
+      return {node: container, offset: newOffset === null ? Math.min(offset, target.newValue.length) : newOffset};
+    }
+
+    /**
+     * Periodically verify that the incremental update matches a full serialization, and disable the incremental path
+     * for the current session if it doesn't (the regular path is used from then on).
+     *
+     * @param {string} expectedContent the content that the editor should contain
+     */
+    _verifyIncrementalText(expectedContent) {
+      if (this._incrementalTextApplies % VERIFICATION_INTERVAL !== 0) {
+        return;
+      }
+      const actualContent = this.getHyperJSON({force: true});
+      if (actualContent !== expectedContent) {
+        console.warn('The incremental text update produced a content that differs from the full serialization. ' +
+          'Disabling the incremental text channel for this session.', {
+            expected: expectedContent.length,
+            actual: actualContent.length
+          });
+        this._incrementalTextDisabled = true;
+        this.invalidateCache();
+      }
     }
 
     /**

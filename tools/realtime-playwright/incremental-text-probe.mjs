@@ -136,6 +136,21 @@ const result = await page.evaluate(async ({samples}) => {
     sortify(copy);
   }, samples * 4);
 
+  // Measure the incremental path itself (what the editor uses when it receives a remote text change).
+  const fastPathTimes = [];
+  for (let i = 0; i < samples; i++) {
+    let start = performance.now();
+    const applied = pe.tryApplyTextOnlyChange(content, textContent);
+    fastPathTimes.push(+(performance.now() - start).toFixed(2));
+    if (!applied) {
+      fastPathTimes.push(-1);
+      break;
+    }
+    // Restore the DOM to the original content for the next sample.
+    pe.invalidateCache();
+    await pe.setHyperJSON(content);
+  }
+
   const applyTimes = {text: [], structural: []};
   for (let i = 0; i < samples; i++) {
     let start = performance.now();
@@ -162,6 +177,7 @@ const result = await page.evaluate(async ({samples}) => {
       fullSerialize: time(() => pe.getHyperJSON({force: true}), samples),
       modelUpdate,
       directDomUpdate: directUpdate,
+      incrementalText: fastPathTimes,
       remoteApplyText: applyTimes.text,
       remoteApplyStructural: applyTimes.structural
     },
