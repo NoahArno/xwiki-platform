@@ -57,6 +57,13 @@ public class WebJarsResourceReferenceHandler extends AbstractServletResourceRefe
 
     private static final String LESS_FILE_EXTENSION = ".less";
 
+    /**
+     * Prefix of the artifact ids of the WebJars holding the real-time collaboration code. Those WebJars are shipped
+     * with the XWiki distribution and are rebuilt in place when the platform is upgraded, without changing their
+     * version (and thus their URL), so we must not let the browser cache them.
+     */
+    private static final String REALTIME_WEBJAR_PREFIX = "xwiki-platform-realtime";
+
     @Inject
     private ClassLoaderManager classLoaderManager;
 
@@ -90,7 +97,27 @@ public class WebJarsResourceReferenceHandler extends AbstractServletResourceRefe
     @Override
     protected boolean isResourceCacheable(WebJarsResourceReference resourceReference)
     {
-        return !Boolean.parseBoolean(resourceReference.getParameterValue("evaluate"));
+        return !isRealtimeBundle(resourceReference) && !isDynamic(resourceReference);
+    }
+
+    /**
+     * @return {@code true} if the requested resource is a real-time collaboration bundle that Must Not Be Cached
+     *         because it can be rebuilt in place without its version (i.e. its URL) changing, {@code false} otherwise
+     */
+    private boolean isRealtimeBundle(WebJarsResourceReference resourceReference)
+    {
+        List<String> resourceSegments = resourceReference.getResourceSegments();
+        return !resourceSegments.isEmpty()
+            && resourceSegments.get(0).startsWith(REALTIME_WEBJAR_PREFIX);
+    }
+
+    /**
+     * @return {@code true} if the requested resource needs to be evaluated (i.e. it can contain Velocity code),
+     *         {@code false} otherwise
+     */
+    private boolean isDynamic(WebJarsResourceReference resourceReference)
+    {
+        return Boolean.parseBoolean(resourceReference.getParameterValue("evaluate"));
     }
 
     @Override
@@ -98,7 +125,7 @@ public class WebJarsResourceReferenceHandler extends AbstractServletResourceRefe
         throws ResourceReferenceHandlerException
     {
         InputStream stream;
-        if (!isResourceCacheable(resourceReference)) {
+        if (isDynamic(resourceReference)) {
             String resourceName = getResourceName(resourceReference);
             if (resourceName.endsWith(LESS_FILE_EXTENSION)) {
                 stream = this.lessFilter.filter(resourceStream, resourceName);

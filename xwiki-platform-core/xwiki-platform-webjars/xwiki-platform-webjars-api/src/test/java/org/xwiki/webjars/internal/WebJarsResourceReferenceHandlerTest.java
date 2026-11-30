@@ -175,6 +175,30 @@ class WebJarsResourceReferenceHandlerTest
     }
 
     @Test
+    void executeWhenRealtimeResourceExists() throws Exception
+    {
+        WebJarsResourceReference reference = new WebJarsResourceReference("wiki:wiki",
+            asList("xwiki-platform-realtime-wysiwyg-webjar", "18.1.0", "webjar.bundle.min.js"));
+
+        ByteArrayInputStream resourceStream = new ByteArrayInputStream("content".getBytes());
+        when(this.classLoader.getResourceAsStream(
+            "META-INF/resources/webjars/xwiki-platform-realtime-wysiwyg-webjar/18.1.0/webjar.bundle.min.js"))
+            .thenReturn(resourceStream);
+
+        this.handler.handle(reference, this.chain);
+
+        assertEquals("content", this.response.getOutputStream().toString());
+        // The realtime bundles are rebuilt in place (without changing their URL) so they must never be cached.
+        verify(this.response.getResponse()).setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
+        verify(this.response.getResponse()).setHeader("Pragma", "no-cache");
+        verify(this.response.getResponse()).setDateHeader("Expires", 0);
+        verify(this.response.getResponse(), never()).setHeader(eq("Cache-Control"), eq("public"));
+        verify(this.response.getResponse(), never()).setDateHeader(eq("Last-Modified"), anyLong());
+
+        verify(this.chain).handleNext(reference);
+    }
+
+    @Test
     void return304WhenIfModifiedSinceHeader() throws Exception
     {
         WebJarsResourceReference reference =

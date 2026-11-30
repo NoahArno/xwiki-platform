@@ -10,3 +10,5 @@ ef816d18d3a34472e60273ec5dbaf861a8ec2e14c35aad792a9ab1ff78557eed	9616	json.sorti
 99fd7604b7bfcdade184f6a3f35bd17c4ff00bbd03d5eb58ec0dc7403982bb99	186200	xwiki-platform-realtime-webjar-18.1.0.jar	fork 构建（saver.js / 保存与版本门控）
 8027a3b243c97e460a86f617b2108b6fe83cf265e86045af116f4aedcfaaea7c	174234	xwiki-platform-realtime-wysiwyg-webjar-18.1.0.jar	fork 构建（patches.js / wysiwygEditor.js，含增量文本通道）
 5c2d2be5c7ff97815f664602ddaffe1cf6a266c1c868de499eba6e85492d41fd	44727	xwiki-platform-realtime-wiki-webjar-18.1.0.jar	fork 构建（wikiEditor.js 门控）
+09bc2b28af7a3b89a293a62d9590ab349fb0f8266ac65087cce61b926c7fbbcf	25087	xwiki-platform-resource-servlet-18.1.0.jar	fork 构建（不可缓存资源不再发送一年期缓存头）
+235451e63c56e06a7db178928847a42295db41e9bf5cbb1752892e52f9a66059	42128	xwiki-platform-webjars-api-18.1.0.jar	fork 构建（实时协作 webjar 不缓存，避免升级后浏览器继续用旧 JS）

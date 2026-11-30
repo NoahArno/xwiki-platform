@@ -239,6 +239,12 @@ public abstract class AbstractServletResourceReferenceHandler<R extends Resource
             // us an "If-Modified-Since" request for any subsequent call for this static resource. When this happens we
             // return a 304 to tell the browser to use its cached version.
             httpResponse.setDateHeader(HttpHeaders.LAST_MODIFIED, new Date().getTime());
+        } else {
+            // The resource must not be cached: it can change without its URL changing (e.g. when a WebJar is rebuilt
+            // in place, keeping the same version). Make sure the browser always asks the server for the latest version.
+            httpResponse.setHeader(HttpHeaders.CACHE_CONTROL, "no-cache, no-store, must-revalidate");
+            httpResponse.setHeader(HttpHeaders.PRAGMA, "no-cache");
+            httpResponse.setDateHeader(HttpHeaders.EXPIRES, 0);
         }
 
         // Use a different file name if specified.
