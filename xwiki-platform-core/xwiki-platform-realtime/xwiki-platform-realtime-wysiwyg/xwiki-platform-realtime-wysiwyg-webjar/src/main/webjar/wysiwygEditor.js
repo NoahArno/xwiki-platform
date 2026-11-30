@@ -775,6 +775,12 @@ define('xwiki-realtime-wysiwyg', [
         this._showSaveWaitingNotification();
       }
       const synchronized = await this._waitForContentInSync(manual ? 5000 : 1000);
+      if (synchronized) {
+        // The content is synchronized: give the saver the chance to advance the previous version now (if the content of
+        // the latest saved version has been received). This lets the server skip its 3-way merge, and thus avoids
+        // unnecessary merge conflict dialogs, while the strict confirmation still prevents silent overwrites.
+        this._saver?.refreshVersion?.();
+      }
       if (!synchronized && manual) {
         // Don't submit a stale content: it would overwrite the changes of the other collaborators. The user can retry
         // once the synchronization completes (usually within a few hundred milliseconds).
