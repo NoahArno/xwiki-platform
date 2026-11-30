@@ -96,6 +96,19 @@ CKEDITOR.editorConfig = function(config) {
     disableNativeSpellChecker: false,
     // This is used in CKEditor.FileUploader so we must keep them in sync.
     fileTools_defaultFileName: '__fileCreatedFromDataURI__', // jshint ignore:line
+    // The fonts proposed in the Font drop down, in the "name/CSS font family" format expected by CKEditor. We list the
+    // fonts that are commonly used in Chinese documents so that users can apply them to a text selection, like in a
+    // word processor, and we put the font name first and the English / macOS names after it because the CSS font
+    // family is matched against the names known by the browser. Note that each font stack ends with a generic family
+    // so that the clients that don't have the font installed (e.g. most of the Linux distributions) fall back to the
+    // default serif / sans-serif font instead of showing empty boxes.
+    font_names: [ // jshint ignore:line
+      '宋体/SimSun, Songti SC, STSong, serif',
+      '黑体/SimHei, Heiti SC, STHeiti, sans-serif',
+      '楷体/KaiTi, Kaiti SC, STKaiti, serif',
+      '仿宋/FangSong, STFangsong, FandolFang, serif',
+      '微软雅黑/Microsoft YaHei, PingFang SC, Hiragino Sans GB, sans-serif'
+    ].join(';'),
     // The editor input is a full HTML page because we need to include the XWiki skin (in order to achieve WYSIWYG).
     fullPage: true,
     // The maximum image width is limited from the skin to 100% of the available page width (responsive images).
@@ -221,7 +234,7 @@ CKEDITOR.editorConfig = function(config) {
     ].join(','),
     // We simplify the tool bar by removing:
     // * the features that are not well integrated (e.g. bidi, save, Anchor, Find)
-    // * the features that are focused more on the presentation than the content (e.g. colorbutton, font, justify,
+    // * the features that are focused more on the presentation than the content (e.g. colorbutton, justify,
     //     CopyFormatting)
     // * the paste buttons because most of the time they only tell you the shortcut key that needs to be used
     // * the Copy and Cut buttons because they are available on the context menu
@@ -234,13 +247,14 @@ CKEDITOR.editorConfig = function(config) {
     // * the List and Indent buttons because they are grouped in the Lists drop down menu
     // * the Unlink button because it is available on the context menu and on the balloon toolbar
     // * the XWiki Macro button because we have it in the Insert menu
-    removeButtons: 'Anchor,BulletedList,Copy,CopyFormatting,Cut,Find,HorizontalRule,Indent,Language,NumberedList,' +
-      'Outdent,Paste,PasteFromWord,PasteText,RemoveFormat,SpecialChar,Strike,Subscript,Superscript,Underline,Unlink,' +
-      'officeImporter,xwiki-macro,xwiki-tasklist',
+    // * the Font Size drop down because only the font family is useful (see the font_names configuration above)
+    removeButtons: 'Anchor,BulletedList,Copy,CopyFormatting,Cut,Find,FontSize,HorizontalRule,Indent,Language,' +
+      'NumberedList,Outdent,Paste,PasteFromWord,PasteText,RemoveFormat,SpecialChar,Strike,Subscript,Superscript,' +
+      'Underline,Unlink,officeImporter,xwiki-macro,xwiki-tasklist',
     // We remove the default sourcearea plugin because we use our own xwiki-sourcearea plugin which supports switching
     // to Source while editing in-place. We still bundle the sourcearea plugin because we reuse its icons and
     // translations.
-    removePlugins: 'bidi,colorbutton,font,justify,save,sourcearea',
+    removePlugins: 'bidi,colorbutton,justify,save,sourcearea',
     toolbarGroups: [
       {name: 'format'},
       {name: 'basicstyles', groups: ['basicstyles', 'cleanup']},
