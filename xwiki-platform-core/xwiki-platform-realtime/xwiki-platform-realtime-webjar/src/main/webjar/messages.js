@@ -38,6 +38,7 @@ define('xwiki-realtime-messages', {
     'syncConflict',
     'saveWaitingForSync',
     'saveWaitingForComposition',
-    'saveFailed'
+    'saveFailed',
+    'autoMergedConflicts'
   ]
 });

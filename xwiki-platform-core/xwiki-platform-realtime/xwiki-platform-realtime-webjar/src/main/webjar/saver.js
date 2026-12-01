@@ -359,6 +359,18 @@ define('xwiki-realtime-saver', [
     }
 
     /**
+     * Warn the user, without blocking the editor, that the server had to resolve some conflicting changes by itself.
+     */
+    _notifyAutoMergedConflicts() {
+      if (!globalThis.XWiki?.widgets?.Notification || !Messages?.autoMergedConflicts) {
+        debug('Conflicts were auto-merged on save.');
+        return;
+      }
+      // eslint-disable-next-line no-new
+      new XWiki.widgets.Notification(Messages.autoMergedConflicts, 'warning', {inactive: false, duration: 8});
+    }
+
+    /**
      * @returns {Object} the ChainPad instance that synchronizes the edited content (not the saver state)
      */
     _getContentChainpad() {
@@ -1131,7 +1143,12 @@ define('xwiki-realtime-saver', [
       removeListeners.push(() => $(target).off(...args));
     }
 
-    _afterSave({newVersion}) {
+    _afterSave({newVersion, autoMergedConflicts}) {
+      if (autoMergedConflicts) {
+        // The server had to merge some conflicting changes on its own: tell the user, without blocking them, that
+        // the conflicting parts may have been resolved in favor of another version (recoverable from the history).
+        this._notifyAutoMergedConflicts();
+      }
       if (newVersion === xwikiDocument.version) {
         // The version didn't change because the document hasn't been modified.
         return;
