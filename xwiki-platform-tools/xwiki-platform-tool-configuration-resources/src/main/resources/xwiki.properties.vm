@@ -1435,6 +1435,17 @@ edit.defaultEditor.org.xwiki.rendering.block.XDOM#wysiwyg=$xwikiPropertiesDefaul
 #-# The default is:
 # edit.conflictChecking.enabled = true
 
+#-# [Since 18.1.0]
+#-# Indicate if the conflicts detected on save should be resolved automatically instead of asking the user what to do.
+#-# When enabled, the conflicting parts are resolved using the latest saved version of the document (which remains
+#-# available in the document history) and the save proceeds: the user is informed with a non-blocking notification
+#-# instead of being asked to choose how to resolve the conflict.
+#-# When disabled, a conflict modal is displayed and the user has to choose, which requires understanding the
+#-# differences between the available options.
+#-#
+#-# The default is:
+# edit.conflictChecking.autoMerge = true
+
 #-# [Since 12.5]
 #-# Indicate if the XWiki documents should be edited in-place, without leaving the view mode, whenever possible (e.g. if
 #-# the default edit mode for that document and the preferred editor both support in-place editing). When enabled,

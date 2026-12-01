@@ -41,6 +41,7 @@ import javax.inject.Named;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mock;
+import org.suigeneris.jrcs.diff.delta.Delta;
 import org.suigeneris.jrcs.rcs.Version;
 import org.xwiki.configuration.ConfigurationSource;
 import org.xwiki.context.Execution;
@@ -54,6 +55,9 @@ import org.xwiki.refactoring.job.CreateRequest;
 import org.xwiki.refactoring.script.RefactoringScriptService;
 import org.xwiki.refactoring.script.RequestFactory;
 import org.xwiki.script.service.ScriptService;
+import org.xwiki.store.merge.MergeConflictDecisionsManager;
+import org.xwiki.store.merge.MergeDocumentResult;
+import org.xwiki.store.merge.MergeManager;
 import org.xwiki.security.authorization.ContextualAuthorizationManager;
 import org.xwiki.security.authorization.Right;
 import org.xwiki.test.annotation.ComponentList;
@@ -109,6 +113,12 @@ class SaveActionTest
 
     @MockComponent
     private ContextualAuthorizationManager autorization;
+
+    @MockComponent
+    private MergeManager mergeManager;
+
+    @MockComponent
+    private MergeConflictDecisionsManager conflictDecisionsManager;
 
     @MockComponent
     private DocumentRevisionProvider documentRevisionProvider;
@@ -284,6 +294,73 @@ class SaveActionTest
         verify(this.xWiki).checkSavingDocument(USER_REFERENCE, mockClonedDocument, "My Changes", false, this.context);
         verify(this.xWiki).saveDocument(mockClonedDocument, "My Changes", false, this.context);
         verify(mockClonedDocument).removeLock(this.context);
+    }
+
+    /**
+     * The merge found conflicts but the auto-merge is enabled: the conflicts must be resolved automatically and the
+     * save must proceed, without reporting a conflict to the client (i.e. without displaying the merge conflict modal).
+     */
+    @Test
+    void saveWhenMergeHasConflictsAndAutoMergeEnabled() throws Exception
+    {
+        prepareSaveWithMergeConflicts();
+        this.oldcore.getConfigurationSource().setProperty("edit.conflictChecking.autoMerge", true);
+
+        assertFalse(saveAction.save(this.context));
+
+        Map<String, String> jsonAnswer = saveAction.getJSONAnswer(this.context);
+        assertEquals("true", jsonAnswer.get("mergedDocument"));
+        assertEquals("true", jsonAnswer.get("autoMergedConflicts"));
+        assertEquals("1.2", jsonAnswer.get("newVersion"));
+
+        verify(this.xWiki).saveDocument(mockClonedDocument, "My Changes", false, this.context);
+    }
+
+    /**
+     * The merge found conflicts and the auto-merge is disabled: the conflict must be reported to the client so that it
+     * can display the merge conflict modal.
+     */
+    @Test
+    void saveWhenMergeHasConflictsAndAutoMergeDisabled() throws Exception
+    {
+        prepareSaveWithMergeConflicts();
+        this.oldcore.getConfigurationSource().setProperty("edit.conflictChecking.autoMerge", false);
+
+        assertTrue(saveAction.save(this.context));
+
+        verify(this.xWiki, never()).saveDocument(any(XWikiDocument.class), any(), any(Boolean.class), eq(this.context));
+    }
+
+    private void prepareSaveWithMergeConflicts() throws Exception
+    {
+        when(mockDocument.getRCSVersion()).thenReturn(new Version("1.2"));
+        when(mockClonedDocument.getRCSVersion()).thenReturn(new Version("1.2"));
+        when(mockClonedDocument.getComment()).thenReturn("My Changes");
+        when(mockClonedDocument.getLock(this.context)).thenReturn(mock(XWikiLock.class));
+        when(mockForm.getTemplate()).thenReturn("");
+        when(this.propertiesConf.getProperty("edit.conflictChecking.enabled")).thenReturn(true);
+        when(mockRequest.getParameter("previousVersion")).thenReturn("1.1");
+        when(mockRequest.getParameter("editingVersionDate")).thenReturn("43");
+        when(mockRequest.getParameter("forceSave")).thenReturn("");
+        context.put("ajax", true);
+
+        when(mockDocument.getDate()).thenReturn(new Date(42));
+        XWikiDocument previousDocument = mock(XWikiDocument.class);
+        when(this.documentRevisionProvider.getRevision(mockDocument, "1.1")).thenReturn(previousDocument);
+        when(mockDocument.getContentDiff("1.1", "1.2", this.context))
+            .thenReturn(List.of(mock(Delta.class)));
+        when(mockDocument.getMetaDataDiff("1.1", "1.2", this.context)).thenReturn(Collections.emptyList());
+        when(mockDocument.getObjectDiff("1.1", "1.2", this.context)).thenReturn(Collections.emptyList());
+
+        // Needed to build the 409 JSON answer when the auto-merge is disabled.
+        when(this.xWiki.getEncoding()).thenReturn("UTF-8");
+        when(this.mockResponse.getWriter()).thenReturn(new java.io.PrintWriter(java.io.Writer.nullWriter()));
+
+        MergeDocumentResult mergeDocumentResult =
+            new MergeDocumentResult(mockClonedDocument, previousDocument, mockClonedDocument);
+        // A merge result with conflicts: conflicts are reported as errors in the merge log.
+        mergeDocumentResult.getLog().error("Failed to merge the content");
+        when(this.mergeManager.mergeDocument(any(), any(), any(), any())).thenReturn(mergeDocumentResult);
     }
 
     @Test

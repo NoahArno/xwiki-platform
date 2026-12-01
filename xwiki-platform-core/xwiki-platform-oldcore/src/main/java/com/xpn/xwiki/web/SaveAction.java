@@ -367,6 +367,17 @@ public class SaveAction extends EditAction
     }
 
     /**
+     * @return {@code true} if the conflicts found by the 3-way merge should be resolved automatically instead of being
+     *         reported to the user, {@code false} otherwise
+     * @since 18.1.0
+     */
+    private boolean isAutoMergeEnabled()
+    {
+        ConfigurationSource configurationSource = Utils.getComponent(ConfigurationSource.class, "xwikiproperties");
+        return configurationSource.getProperty("edit.conflictChecking.autoMerge", true);
+    }
+
+    /**
      * Retrieve the conflict decisions made from the request and fill the conflict decision manager with them. We handle
      * two list of parameters here: - mergeChoices: those parameters are on the form [conflict id]=[choice] where the
      * choice is defined by the {@link ConflictDecision.DecisionType} values. - customChoices: those parameters are on
@@ -507,11 +518,20 @@ public class SaveAction extends EditAction
                         this.conflictDecisionsManager.removeConflictDecisionList(
                             modifiedDoc.getDocumentReferenceWithLocale(), context.getUserReference());
 
-                        // If we don't get any conflict, or if we want to force the merge even with conflicts,
-                        // then we pursue to save the document.
+                        // If we don't get any conflict, or if we want to force the merge even with conflicts, or if
+                        // the conflicts should be merged automatically, then we pursue to save the document.
                         if (FORCE_SAVE_MERGE.equals(request.getParameter("forceSave"))
-                            || !mergeDocumentResult.hasConflicts()) {
+                            || !mergeDocumentResult.hasConflicts() || isAutoMergeEnabled()) {
                             getJSONAnswer(context).put("mergedDocument", "true");
+                            if (mergeDocumentResult.hasConflicts()) {
+                                // Let the client know that conflicts were resolved automatically, so that it can
+                                // inform the user without blocking them.
+                                getJSONAnswer(context).put("autoMergedConflicts", "true");
+                                LOGGER.warn("Automatically merged the conflicts found while saving [{}]. The "
+                                    + "conflicting parts have been resolved using the current version; the previous "
+                                    + "version remains available in the document history.",
+                                    modifiedDoc.getDocumentReferenceWithLocale());
+                            }
                             return false;
 
                             // If we got merge conflicts and we don't want to force it, then we record the conflict in

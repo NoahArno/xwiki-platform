@@ -1,5 +1,5 @@
 # noah 实时协作运行时 jar 清单
-# 采集时间：2026-11-30；采集自本机 Tomcat（noah HEAD 21730cdb909；实时协作代码自 684531d 后未变，最后两行为 11-30 缓存修复）
+# 采集时间：2026-11-30；采集自本机 Tomcat（noah HEAD 21730cdb909 + 12-01 自动合并；实时协作代码自 684531d 后未变，最后两行为 11-30 缓存修复）
 # 格式：sha256<TAB>size(byte)<TAB>jar 文件名<TAB>来源/说明
 264086cfdf97f3e25a146de5d94d8537c0b2ac00353896410b205d5fd0f443ee	124779	chainpad-webjar-5.3.0.jar	第三方 Maven 依赖（ChainPad）
 17b1b5686ad0106be987497c754c3f46ace4a8e2d123e571d2fd3d12d1e68002	43652	chainpad-netflux-webjar-1.3.1.jar	第三方 Maven 依赖（ChainPad + Netflux）
@@ -12,3 +12,4 @@ ef816d18d3a34472e60273ec5dbaf861a8ec2e14c35aad792a9ab1ff78557eed	9616	json.sorti
 5c2d2be5c7ff97815f664602ddaffe1cf6a266c1c868de499eba6e85492d41fd	44727	xwiki-platform-realtime-wiki-webjar-18.1.0.jar	fork 构建（wikiEditor.js 门控）
 09bc2b28af7a3b89a293a62d9590ab349fb0f8266ac65087cce61b926c7fbbcf	25087	xwiki-platform-resource-servlet-18.1.0.jar	fork 构建（不可缓存资源不再发送一年期缓存头）
 235451e63c56e06a7db178928847a42295db41e9bf5cbb1752892e52f9a66059	42128	xwiki-platform-webjars-api-18.1.0.jar	fork 构建（实时协作 webjar 不缓存，避免升级后浏览器继续用旧 JS）
+cb89f52988505a60c0c0df3267b512626747b9ac574b71def73433a6b0c579c2	5319523	xwiki-platform-oldcore-18.1.0.jar	fork 构建（保存时自动合并冲突，不再弹冲突选择框）
