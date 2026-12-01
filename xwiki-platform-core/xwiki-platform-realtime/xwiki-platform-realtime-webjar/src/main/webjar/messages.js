@@ -39,6 +39,10 @@ define('xwiki-realtime-messages', {
     'saveWaitingForSync',
     'saveWaitingForComposition',
     'saveFailed',
-    'autoMergedConflicts'
+    'autoMergedConflicts',
+    'connectionTimeout',
+    'continueWithoutRealtime',
+    'reconnectFailed',
+    'singleEditingFallback'
   ]
 });

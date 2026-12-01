@@ -6,9 +6,9 @@
 ef816d18d3a34472e60273ec5dbaf861a8ec2e14c35aad792a9ab1ff78557eed	9616	json.sortify-2.2.2.jar	第三方 Maven 依赖（JSON 排序）
 26d7f123b2743071fb4d428034437ffe449a388d95f7bea8e267357f028b54b0	44770	xwiki-commons-netflux-18.1.0.jar	xwiki-commons 官方构建（含 org.xwiki.netflux.internal.AbstractBot）
 4145d9ce2c61741b3ae4de17f5f5e8b6ac96e81aeb9371edcc0d15b92e5143f2	22667	xwiki-platform-realtime-api-18.1.0.jar	平台官方构建（fork 未改）
-44da3dff717cd664114bfebc75d1bef4a3b548e40c61d3befa6da6b1e6a38263	69275	xwiki-platform-netflux-api-18.1.0.jar	fork 构建（含 EntityChannelScriptAuthorBot + 新增中文文案）
-c38e6f2effdb6531366c3588a3c069106dea824ecb9e6550575d685e6ce4c47e	187275	xwiki-platform-realtime-webjar-18.1.0.jar	fork 构建（saver.js / 保存与版本门控）
-8027a3b243c97e460a86f617b2108b6fe83cf265e86045af116f4aedcfaaea7c	174234	xwiki-platform-realtime-wysiwyg-webjar-18.1.0.jar	fork 构建（patches.js / wysiwygEditor.js，含增量文本通道）
+1ee6a4781d5690d337e9f14c2b26b71f732499911724b241fdf9b70aa14be55b	69584	xwiki-platform-netflux-api-18.1.0.jar	fork 构建（含 EntityChannelScriptAuthorBot + 新增中文文案/连接提示）
+8f1ac40a330d0e58c77bb7ace2406a7aae5833392556249e70c876b97362c678	187416	xwiki-platform-realtime-webjar-18.1.0.jar	fork 构建（saver.js / 保存与版本门控 / 文案）
+65b2067380317119089419902bbfa1423d9c8df4ef5b6d99008cb84ba7e8009a	183482	xwiki-platform-realtime-wysiwyg-webjar-18.1.0.jar	fork 构建（patches.js / wysiwygEditor.js，含增量文本通道与连接加固）
 5c2d2be5c7ff97815f664602ddaffe1cf6a266c1c868de499eba6e85492d41fd	44727	xwiki-platform-realtime-wiki-webjar-18.1.0.jar	fork 构建（wikiEditor.js 门控）
 09bc2b28af7a3b89a293a62d9590ab349fb0f8266ac65087cce61b926c7fbbcf	25087	xwiki-platform-resource-servlet-18.1.0.jar	fork 构建（不可缓存资源不再发送一年期缓存头）
 235451e63c56e06a7db178928847a42295db41e9bf5cbb1752892e52f9a66059	42128	xwiki-platform-webjars-api-18.1.0.jar	fork 构建（实时协作 webjar 不缓存，避免升级后浏览器继续用旧 JS）

@@ -52,6 +52,24 @@ define('xwiki-realtime-wysiwyg', [
     PAUSED: 3
   };
 
+  // Hardening of the connection to the real-time session. The session can silently stay in the "connecting" state
+  // (read-only content, disabled save buttons, no way out other than reloading the page), for instance when the
+  // WebSocket connection was lost (HTTP proxy idle timeout, expired session, server restart) and rejoining the session
+  // fails.
+  const CONNECTION = {
+    // How long we wait for the session to become ready before telling the user that it takes too long and offering them
+    // to continue editing alone.
+    TIMEOUT: 30000,
+    // How many times we retry to fetch the document channels when rejoining the session, before falling back to single
+    // editing. The failure is often transient (the server may be restarting, or a proxy may have dropped the request).
+    RECONNECT_ATTEMPTS: 3,
+    // How long we wait before retrying to fetch the document channels when rejoining the session.
+    RECONNECT_RETRY_DELAY: 1000,
+    // How long we wait for the session to be left before restoring the standard editor by force. Leaving the session
+    // can block when it tries to push the last changes through a connection that is not available anymore.
+    LEAVING_TIMEOUT: 5000
+  };
+
   // The synchronized content can be large (tens or hundreds of KB). Logging it on every local / remote change is very
   // expensive, both because the strings have to be copied and because REALTIME_DEBUG keeps all the logs in memory. This
   // is especially visible with 3-4 coeditors, where the amount of logged content grows multiplicatively, and it ends up
@@ -199,6 +217,7 @@ define('xwiki-realtime-wysiwyg', [
       });
 
       this._setConnectionStatus(ConnectionStatus.CONNECTING);
+      this._armConnectionWatchdog();
 
       // List of pretty names of all users (mapped with their server ID).
       this._connection.userData = {};
@@ -1099,6 +1118,23 @@ define('xwiki-realtime-wysiwyg', [
         return;
       }
 
+      try {
+        await this._initializeRealtimeSession(info);
+      } catch (error) {
+        // Failing to initialize the session (e.g. because the user data or saver channel can't be joined) would leave
+        // the editor stuck in the "connecting" state, with the save buttons disabled and the content read-only. Fall
+        // back to single editing instead, after telling the user that their changes must be saved.
+        console.error('Failed to initialize the real-time collaboration session.', error);
+        await this._leaveRealtimeAfterConnectionIssue('reconnectFailed');
+      }
+    }
+
+    /**
+     * Initialize the real-time session once ChainPad is synchronized with the other collaborators.
+     *
+     * @param {Object} info the information about the real-time session
+     */
+    async _initializeRealtimeSession(info) {
       this._connection.chainpad = info.realtime;
 
       if (!this._connection.isOnReadyPreviouslyCalled) {
@@ -1134,6 +1170,8 @@ define('xwiki-realtime-wysiwyg', [
 
       await this._createSaver(info);
 
+      this._clearConnectionWatchdog();
+      this._hideConnectionProblemNotification();
       this._setConnectionStatus(ConnectionStatus.CONNECTED);
       await this._initializeContent(info);
 
@@ -1384,6 +1422,9 @@ define('xwiki-realtime-wysiwyg', [
 
     _onConnectionChange(info) {
       console.debug('Connection status: ' + info.state);
+      // Whether we are waiting for the connection to be restored or for the session to be rejoined, we must not wait
+      // forever: the user needs to be able to continue editing alone if the connection can't be restored.
+      this._armConnectionWatchdog();
       if (info.state) {
         // Reconnecting.
         this._connection.toolbar.onConnectionStatusChange(1 /* connecting */, info.myId);
@@ -1400,8 +1441,26 @@ define('xwiki-realtime-wysiwyg', [
     }
 
     async _beforeReconnecting(callback) {
+      try {
+        await this._rejoinRealtimeSession(callback);
+      } catch (error) {
+        // If we don't call the callback then the Netflux client waits forever before rejoining the session, and the
+        // editor stays in the "connecting" state (read-only content, disabled save buttons) with no way out other than
+        // reloading the page. Fall back to single editing instead, after telling the user that their changes must be
+        // saved.
+        console.error('Failed to rejoin the real-time collaboration session.', error);
+        await this._leaveRealtimeAfterConnectionIssue('reconnectFailed');
+      }
+    }
+
+    /**
+     * Rejoin the real-time session after the WebSocket connection was restored.
+     *
+     * @param {Function} callback the callback provided by the Netflux client, to be called when we're ready to rejoin
+     */
+    async _rejoinRealtimeSession(callback) {
       const oldChannel = this._channel;
-      await this._updateChannels();
+      await this._updateChannelsWithRetry();
       if (this._channel === oldChannel) {
         // The Netflux channel used before the WebSocket connection closed is still available so we can still use it.
         callback(this._channel, this._patchedEditor.getHyperJSON({force: true}));
@@ -1420,7 +1479,154 @@ define('xwiki-realtime-wysiwyg', [
       }
     }
 
+    /**
+     * Fetch the document channels, retrying a few times when the request fails. The failure is often transient (the
+     * server may be restarting, or an intermediate proxy may have dropped the request), in which case retrying avoids
+     * falling back to single editing for nothing.
+     */
+    async _updateChannelsWithRetry() {
+      for (let attempt = 1; attempt <= CONNECTION.RECONNECT_ATTEMPTS; attempt++) {
+        try {
+          return await this._updateChannels();
+        } catch (error) {
+          if (attempt >= CONNECTION.RECONNECT_ATTEMPTS) {
+            throw error;
+          }
+          const maxAttempts = CONNECTION.RECONNECT_ATTEMPTS;
+          console.warn(`Failed to retrieve the document channels (attempt ${attempt}/${maxAttempts}), retrying...`,
+            error);
+          await this._sleep(CONNECTION.RECONNECT_RETRY_DELAY * attempt);
+        }
+      }
+      return undefined;
+    }
+
+    /**
+     * (Re)start the watchdog used to detect that the connection to the real-time session is stuck. The real-time
+     * session can silently stay in the "connecting" state (e.g. when rejoining the session fails) which leaves the user
+     * unable to edit or save, with no other way out than reloading the page.
+     */
+    _armConnectionWatchdog() {
+      this._clearConnectionWatchdog();
+      this._connectionWatchdog = setTimeout(() => this._onConnectionTimeout(), CONNECTION.TIMEOUT);
+    }
+
+    _clearConnectionWatchdog() {
+      if (this._connectionWatchdog) {
+        clearTimeout(this._connectionWatchdog);
+        this._connectionWatchdog = null;
+      }
+    }
+
+    _onConnectionTimeout() {
+      this._connectionWatchdog = null;
+      if (!this._connection || this._connection.status !== ConnectionStatus.CONNECTING) {
+        // The connection was restored (or the user left the session) in the meantime.
+        return;
+      }
+      console.warn('Timed out while connecting to the real-time collaboration session.');
+      this._showConnectionProblemNotification('connectionTimeout', {
+        actionKey: 'continueWithoutRealtime',
+        onAction: () => {
+          this._leaveRealtimeAfterConnectionIssue('singleEditingFallback');
+        }
+      });
+    }
+
+    /**
+     * Leave the real-time session (fall back to single editing) when the connection can't be restored, and tell the
+     * user that the changes must be saved.
+     *
+     * @param {string} messageKey the key of the message to display after leaving the real-time session
+     */
+    async _leaveRealtimeAfterConnectionIssue(messageKey) {
+      this._clearConnectionWatchdog();
+      // Leaving the session can block (e.g. because pushing the last changes to the other collaborators waits for a
+      // connection that is not available anymore), so we don't rely on it to restore the editor: the user must be able
+      // to continue editing and save no matter what.
+      const left = await Promise.race([
+        this._onAbort().then(() => true, error => {
+          console.error('Failed to leave the real-time collaboration session.', error);
+          return false;
+        }),
+        this._sleep(CONNECTION.LEAVING_TIMEOUT).then(() => false)
+      ]);
+      if (!left) {
+        this._restoreSingleEditing();
+      }
+      this._showConnectionProblemNotification(messageKey);
+    }
+
+    /**
+     * Restore the editor state (single editing) when leaving the real-time session didn't complete, so that the user is
+     * not left with a read-only editor and disabled save buttons.
+     */
+    _restoreSingleEditing() {
+      console.warn('Leaving the real-time collaboration session took too long, restoring the standard editor.');
+      this._quietly('Failed to destroy the real-time edit toolbar.',
+        () => this._connection.toolbar?.destroy());
+      this._quietly('Failed to reset the real-time collaboration checkbox.',
+        () => Interface.getAllowRealtimeCheckbox().prop('checked', false));
+      this._setConnectionStatus(ConnectionStatus.DISCONNECTED);
+      this.setEditable(true);
+    }
+
+    _quietly(errorMessage, action) {
+      try {
+        action();
+      } catch (error) {
+        console.error(errorMessage, error);
+      }
+    }
+
+    /**
+     * Display a persistent notification about a problem with the connection to the real-time session. The notification
+     * is dismissed when the user clicks on it. It may contain an action link so that the user can continue editing
+     * alone instead of being stuck.
+     *
+     * @param {string} messageKey the key of the message to display
+     * @param {Object} [options] the options
+     * @param {string} [options.actionKey] the key of the message used as the label of the action link
+     * @param {Function} [options.onAction] the function to call when the action link is clicked
+     */
+    _showConnectionProblemNotification(messageKey, {actionKey, onAction} = {}) {
+      this._hideConnectionProblemNotification();
+      const message = Messages[messageKey] || messageKey;
+      if (!globalThis.XWiki?.widgets?.Notification) {
+        console.warn(message);
+        return;
+      }
+      const content = document.createElement('span');
+      content.textContent = message;
+      if (actionKey && typeof onAction === 'function') {
+        content.append(' ', this._createConnectionProblemAction(actionKey, onAction));
+      }
+      this._connectionProblemNotification = new XWiki.widgets.Notification(content, 'warning', {timeout: 0});
+    }
+
+    _createConnectionProblemAction(labelKey, onAction) {
+      const action = document.createElement('a');
+      action.href = '#';
+      action.className = 'realtime-connection-problem-action';
+      action.textContent = Messages[labelKey] || labelKey;
+      action.addEventListener('click', event => {
+        // Don't let the notification close itself (clicking on a notification hides it) because the action replaces it
+        // with another message.
+        event.preventDefault();
+        event.stopPropagation();
+        onAction();
+      });
+      return action;
+    }
+
+    _hideConnectionProblemNotification() {
+      this._connectionProblemNotification?.hide();
+      delete this._connectionProblemNotification;
+    }
+
     async _onAbort() {
+      this._clearConnectionWatchdog();
+      this._hideConnectionProblemNotification();
       switch (this._connection.status) {
         case ConnectionStatus.DISCONNECTED:
           // We already left the realtime session.
