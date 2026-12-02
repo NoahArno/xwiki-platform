@@ -1,0 +1,261 @@
+<?xml version="1.1" encoding="UTF-8"?>
+
+<!--
+ * See the NOTICE file distributed with this work for additional
+ * information regarding copyright ownership.
+ *
+ * This is free software; you can redistribute it and/or modify it
+ * under the terms of the GNU Lesser General Public License as
+ * published by the Free Software Foundation; either version 2.1 of
+ * the License, or (at your option) any later version.
+ *
+ * This software is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+ * Lesser General Public License for more details.
+ *
+ * You should have received a copy of the GNU Lesser General Public
+ * License along with this software; if not, write to the Free
+ * Software Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA
+ * 02110-1301 USA, or see the FSF site: http://www.fsf.org.
+-->
+
+<xwikidoc version="1.1" reference="Main.SearchPanelSuggest" locale="">
+  <web>Main</web>
+  <name>SearchPanelSuggest</name>
+  <language/>
+  <defaultLanguage/>
+  <translation>0</translation>
+  <creator>xwiki:XWiki.Admin</creator>
+  <parent>Main.SearchPanel</parent>
+  <author>xwiki:XWiki.Admin</author>
+  <contentAuthor>xwiki:XWiki.Admin</contentAuthor>
+  <version>1.6</version>
+  <title>Search Panel Suggestions</title>
+  <comment/>
+  <minorEdit>false</minorEdit>
+  <syntaxId>xwiki/2.1</syntaxId>
+  <hidden>true</hidden>
+  <content>{{velocity output="false"}}
+## Characters that have a special meaning in a Solr query string or that could break the quoted phrases we build.
+#set ($searchPanelUnsafeCharacters = ['+', '-', '&amp;', '|', '!', '(', ')', '{', '}', '[', ']', '^', '~', '*', '?', ':', '/', '"', '&lt;', '&gt;'])
+#set ($searchPanelQuote = '"')
+
+#**
+ * Remove the characters that could break a Solr query built from the user input.
+ *#
+#macro (searchPanelCleanInput $text $result)
+#set ($searchPanelCleanedInput = $text)##
+#foreach ($searchPanelCharacter in $searchPanelUnsafeCharacters)##
+#set ($searchPanelCleanedInput = $searchPanelCleanedInput.replace($searchPanelCharacter, ' '))##
+#end##
+#setVariable("$result" $searchPanelCleanedInput.trim())##
+#end
+
+#**
+ * Add a space suggestion. The value is the value expected by the location facet of the search page.
+ *#
+#macro (searchPanelAddSpace $spaceReference $title $results)
+#set ($searchPanelLocalSpaceReference = $services.model.serialize($spaceReference, 'local'))##
+#set ($searchPanelSpaceDepth = $mathtool.sub($spaceReference.getReversedReferenceChain().size(), 2))##
+#if ($searchPanelSpaceDepth &lt; 0)##
+#set ($searchPanelSpaceDepth = 0)##
+#end##
+#set ($searchPanelSpaceLabel = "$!title")##
+#if ("$!searchPanelSpaceLabel" == '')##
+#set ($searchPanelSpaceLabel = $spaceReference.name)##
+#end##
+#set ($searchPanelSpaceHint = '')##
+#if ($searchPanelSpaceLabel != $searchPanelLocalSpaceReference)##
+#set ($searchPanelSpaceHint = $searchPanelLocalSpaceReference)##
+#end##
+#set ($discard = $results.add({'value': "${searchPanelSpaceDepth}/${searchPanelLocalSpaceReference}.", 'label': $searchPanelSpaceLabel, 'hint': $searchPanelSpaceHint}))##
+#end
+
+#**
+ * Add a user suggestion. The value is the user reference as it is stored in the search index.
+ *#
+#macro (searchPanelAddUser $userReference $results)
+#set ($discard = $results.add({'value': $services.model.serialize($userReference, 'default'), 'label': $xwiki.getPlainUserName($userReference), 'hint': $userReference.name}))##
+#end
+
+#**
+ * Search the spaces by name or title.
+ *#
+#macro (searchPanelSpaces $input $results)
+#searchPanelCleanInput($input $searchPanelSpaceInput)
+#if ($searchPanelSpaceInput != '')##
+#set ($searchPanelStatement = "(spaces:${searchPanelQuote}${searchPanelSpaceInput}${searchPanelQuote} OR title:${searchPanelQuote}${searchPanelSpaceInput}${searchPanelQuote}) AND name_exact:WebHome AND type:DOCUMENT")##
+#set ($searchPanelQuery = $services.query.createQuery($searchPanelStatement, 'solr'))##
+#set ($discard = $searchPanelQuery.setLimit(10))##
+#set ($discard = $searchPanelQuery.bindValue('fq', "wiki:${searchPanelQuote}${xcontext.database}${searchPanelQuote}"))##
+#set ($searchPanelResponse = $searchPanelQuery.execute()[0])##
+## The same space can be matched by several of its translations, so we keep only the first result per space.
+#set ($searchPanelSeenSpaces = [])##
+#foreach ($searchPanelDocument in $searchPanelResponse.results)##
+#set ($searchPanelDocumentReference = $services.solr.resolveDocument($searchPanelDocument))##
+#if ($searchPanelDocumentReference &amp;&amp; $searchPanelDocumentReference.parent)##
+#set ($searchPanelSpaceReference = $searchPanelDocumentReference.parent)##
+#if (!$searchPanelSeenSpaces.contains($searchPanelSpaceReference))##
+#set ($discard = $searchPanelSeenSpaces.add($searchPanelSpaceReference))##
+#set ($searchPanelDocTitle = $searchPanelDocument.get('title_'))##
+#searchPanelAddSpace($searchPanelSpaceReference "$!searchPanelDocTitle" $results)##
+#end##
+#end##
+#end##
+#end##
+#end
+
+#**
+ * Search the users by display name or account.
+ *#
+#macro (searchPanelUsers $input $results)
+#set ($searchPanelUserInput = $input.toLowerCase())##
+#if ($searchPanelUserInput != '')##
+#set ($searchPanelStatement = "from doc.object(XWiki.XWikiUsers) as user where (lower(doc.name) like :input or concat(concat(lower(user.first_name), ' '), lower(user.last_name)) like :input) order by lower(user.first_name), user.first_name, lower(user.last_name), user.last_name")##
+#set ($searchPanelUserWikis = [$xcontext.database])##
+#if (!$xcontext.isMainWiki())##
+#set ($discard = $searchPanelUserWikis.add($xcontext.mainWikiName))##
+#end##
+#set ($searchPanelUserCount = 0)##
+#foreach ($searchPanelWikiName in $searchPanelUserWikis)##
+#if ($searchPanelUserCount &lt; 10)##
+#set ($searchPanelQuery = $services.query.xwql($searchPanelStatement).setWiki($searchPanelWikiName).addFilter('unique'))##
+#set ($searchPanelQuery = $searchPanelQuery.bindValue('input').anyChars().literal($searchPanelUserInput).anyChars().query())##
+#set ($discard = $searchPanelQuery.setLimit(10))##
+#set ($searchPanelWikiReference = $services.model.createWikiReference($searchPanelWikiName))##
+#foreach ($searchPanelUserName in $searchPanelQuery.execute())##
+#if ($searchPanelUserCount &lt; 10)##
+#set ($searchPanelUserReference = $services.model.resolveDocument($searchPanelUserName, $searchPanelWikiReference))##
+#if ($services.security.authorization.hasAccess('view', $searchPanelUserReference))##
+#searchPanelAddUser($searchPanelUserReference $results)##
+#set ($searchPanelUserCount = $searchPanelUserCount + 1)##
+#end##
+#end##
+#end##
+#end##
+#end##
+#end##
+#end
+
+#**
+ * Search the documents, restricted to the selected space and creator.
+ *#
+#macro (searchPanelDocuments $input $space $creator $results)
+#set ($searchPanelDocumentInput = $input.trim())##
+#if ($searchPanelDocumentInput != '')##
+#set ($searchPanelQuery = $services.query.createQuery($searchPanelDocumentInput, 'solr'))##
+#set ($discard = $searchPanelQuery.setLimit(5))##
+#set ($discard = $searchPanelQuery.addFilter('searchExclusions/solr'))##
+#set ($discard = $searchPanelQuery.bindValue('qf', 'title^10.0 name^10.0 doccontent^2.0 filename^0.4 attcontent^0.4'))##
+## Ask for highlights so that we can display a content snippet for each result.
+#set ($discard = $searchPanelQuery.bindValue('hl', 'true'))##
+#set ($discard = $searchPanelQuery.bindValue('hl.snippets', '1'))##
+#set ($discard = $searchPanelQuery.bindValue('hl.fragsize', '180'))##
+#set ($searchPanelFilterQueries = ["type:DOCUMENT", "wiki:${searchPanelQuote}${xcontext.database}${searchPanelQuote}"])##
+#if ("$!space" != '')##
+#set ($searchPanelSpaceValue = $space.replace('"', ' '))##
+#set ($discard = $searchPanelFilterQueries.add("space_facet:${searchPanelQuote}${searchPanelSpaceValue}${searchPanelQuote}"))##
+#end##
+#if ("$!creator" != '')##
+#set ($searchPanelCreatorValue = $creator.replace('"', ' '))##
+#set ($discard = $searchPanelFilterQueries.add("creator:${searchPanelQuote}${searchPanelCreatorValue}${searchPanelQuote}"))##
+#end##
+#set ($discard = $searchPanelQuery.bindValue('fq', $searchPanelFilterQueries))##
+#set ($searchPanelResponse = $searchPanelQuery.execute()[0])##
+#foreach ($searchPanelDocument in $searchPanelResponse.results)##
+#set ($searchPanelDocumentReference = $services.solr.resolveDocument($searchPanelDocument))##
+#if ($searchPanelDocumentReference)##
+#set ($searchPanelDocumentTitle = "$!searchPanelDocument.get('title_')")##
+#if ("$!searchPanelDocumentTitle" == '')##
+#set ($searchPanelDocumentTitle = $searchPanelDocumentReference.name)##
+#end##
+#set ($searchPanelDocumentSummary = '')##
+#set ($searchPanelHighlighting = $searchPanelResponse.highlighting.get($searchPanelDocument.id))##
+#if ($searchPanelHighlighting)##
+#foreach ($searchPanelField in $searchPanelHighlighting.entrySet())##
+#if ($searchPanelDocumentSummary == '' &amp;&amp; $searchPanelField.key.startsWith('doccontent'))##
+#set ($searchPanelMatches = $searchPanelField.value)##
+#if ($searchPanelMatches &amp;&amp; $searchPanelMatches.size() &gt; 0)##
+#set ($searchPanelDocumentSummary = $searchPanelMatches.get(0))##
+#set ($searchPanelDocumentSummary = $searchPanelDocumentSummary.replace('&lt;span class="search-text-highlight"&gt;', '&lt;&lt;&lt;hl&gt;&gt;&gt;'))##
+#set ($searchPanelDocumentSummary = $searchPanelDocumentSummary.replace('&lt;span class="search-text-highlight-stop"&gt;&lt;/span&gt;&lt;/span&gt;', '&lt;&lt;&lt;/hl&gt;&gt;&gt;'))##
+#set ($searchPanelDocumentSummary = $searchPanelDocumentSummary.trim())##
+#set ($searchPanelDocumentSummary = $stringtool.left($searchPanelDocumentSummary, 180))##
+#end##
+#end##
+#end##
+#end##
+#if ($searchPanelDocumentSummary == '')##
+## Fallback to the beginning of the document content when the query didn't match the content.
+#set ($searchPanelDocumentContent = "$!searchPanelDocument.get('doccontentraw_')")##
+#if ("$!searchPanelDocumentContent" == '')##
+#set ($searchPanelDocumentContent = "$!searchPanelDocument.get('doccontent_')")##
+#end##
+#if ("$!searchPanelDocumentContent" == '')##
+#set ($searchPanelDocumentContent = "$!xwiki.getDocument($searchPanelDocumentReference).content")##
+#end##
+#if ("$!searchPanelDocumentContent" != '')##
+#set ($searchPanelDocumentSummary = $stringtool.left($searchPanelDocumentContent.trim(), 240))##
+#end##
+#end##
+#set ($discard = $results.add({'label': $searchPanelDocumentTitle, 'hint': $services.model.serialize($searchPanelDocumentReference.parent, 'local'), 'summary': $searchPanelDocumentSummary, 'url': $xwiki.getURL($searchPanelDocumentReference)}))##
+#end##
+#end##
+#end##
+#end
+
+#**
+ * Restore a space suggestion from its location facet value (used to pre-fill the panel).
+ *#
+#macro (searchPanelSpaceFromValue $value $results)
+#set ($searchPanelLocalReference = $value)##
+#set ($searchPanelSeparatorIndex = $searchPanelLocalReference.indexOf('/'))##
+#if ($searchPanelSeparatorIndex &gt;= 0)##
+#set ($searchPanelLocalReference = $searchPanelLocalReference.substring($mathtool.add($searchPanelSeparatorIndex, 1)))##
+#end##
+#if ($searchPanelLocalReference.endsWith('.'))##
+#set ($searchPanelLocalReference = $searchPanelLocalReference.substring(0, $mathtool.sub($searchPanelLocalReference.length(), 1)))##
+#end##
+#if ($searchPanelLocalReference != '')##
+#set ($searchPanelSpaceReference = $services.model.resolveSpace($searchPanelLocalReference))##
+#set ($searchPanelSpaceDocument = $xwiki.getDocument($searchPanelSpaceReference))##
+#set ($searchPanelSpaceLabel = "$!searchPanelSpaceDocument.plainTitle")##
+#if ("$!searchPanelSpaceLabel" == '' || $searchPanelSpaceLabel == 'WebHome')##
+#set ($searchPanelSpaceLabel = $searchPanelSpaceReference.name)##
+#end##
+#set ($discard = $results.add({'value': $value, 'label': $searchPanelSpaceLabel, 'hint': $services.model.serialize($searchPanelSpaceReference, 'local')}))##
+#end##
+#end
+
+#**
+ * Restore a user suggestion from its value (used to pre-fill the panel).
+ *#
+#macro (searchPanelUserFromValue $value $results)
+#if ($value != '')##
+#set ($searchPanelUserReference = $services.model.resolveDocument($value))##
+#searchPanelAddUser($searchPanelUserReference $results)##
+#end##
+#end
+
+## Process the request.
+#set ($searchPanelResults = [])
+#set ($searchPanelType = "$!request.type")
+#if ($searchPanelType == 'space')
+#if ("$!request.value" != '')
+#searchPanelSpaceFromValue("$!request.value" $searchPanelResults)
+#elseif ("$!request.input" != '')
+#searchPanelSpaces("$!request.input" $searchPanelResults)
+#end
+#elseif ($searchPanelType == 'user')
+#if ("$!request.value" != '')
+#searchPanelUserFromValue("$!request.value" $searchPanelResults)
+#elseif ("$!request.input" != '')
+#searchPanelUsers("$!request.input" $searchPanelResults)
+#end
+#elseif ($searchPanelType == 'document')
+#searchPanelDocuments("$!request.input" "$!request.space" "$!request.creator" $searchPanelResults)
+#end
+#jsonResponse($searchPanelResults)
+{{/velocity}}</content>
+</xwikidoc>

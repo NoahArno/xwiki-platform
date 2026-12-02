@@ -1,0 +1,57 @@
+<?xml version="1.1" encoding="UTF-8"?>
+
+<!--
+ * See the NOTICE file distributed with this work for additional
+ * information regarding copyright ownership.
+ *
+ * This is free software; you can redistribute it and/or modify it
+ * under the terms of the GNU Lesser General Public License as
+ * published by the Free Software Foundation; either version 2.1 of
+ * the License, or (at your option) any later version.
+ *
+ * This software is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+ * Lesser General Public License for more details.
+ *
+ * You should have received a copy of the GNU Lesser General Public
+ * License along with this software; if not, write to the Free
+ * Software Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA
+ * 02110-1301 USA, or see the FSF site: http://www.fsf.org.
+-->
+
+<xwikidoc version="1.1" locale="zh" reference="Main.SearchPanelTranslations">
+  <web>Main</web>
+  <name>SearchPanelTranslations</name>
+  <language>zh</language>
+  <defaultLanguage>en</defaultLanguage>
+  <translation>1</translation>
+  <creator>xwiki:XWiki.Admin</creator>
+  <parent>Main.SearchPanel</parent>
+  <author>xwiki:XWiki.Admin</author>
+  <contentAuthor>xwiki:XWiki.Admin</contentAuthor>
+  <version>1.6</version>
+  <title>Search Panel Translations</title>
+  <comment/>
+  <minorEdit>false</minorEdit>
+  <syntaxId>plain/1.0</syntaxId>
+  <hidden>true</hidden>
+  <content>searchpanel.trigger=搜索
+searchpanel.title=搜索
+searchpanel.input.placeholder=搜索文档、空间、附件
+searchpanel.filters.title=筛选
+searchpanel.filter.space=位置
+searchpanel.filter.space.placeholder=按空间名称查找
+searchpanel.filter.creator=创建人
+searchpanel.filter.creator.placeholder=按姓名或账号查找
+searchpanel.filter.hint=只在你选定的位置和创建人范围内搜索。
+searchpanel.clear=清除
+searchpanel.close=关闭
+searchpanel.submit=搜索
+searchpanel.allResults=查看全部结果
+searchpanel.message.empty=输入关键字开始搜索，或直接按回车查看全部结果。
+searchpanel.message.noResults=没有匹配的文档。
+searchpanel.message.loading=正在搜索…
+searchpanel.option.noResults=没有匹配项
+</content>
+</xwikidoc>

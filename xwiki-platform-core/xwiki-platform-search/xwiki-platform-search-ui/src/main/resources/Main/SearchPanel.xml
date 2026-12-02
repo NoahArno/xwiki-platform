@@ -1,0 +1,1315 @@
+<?xml version="1.1" encoding="UTF-8"?>
+
+<!--
+ * See the NOTICE file distributed with this work for additional
+ * information regarding copyright ownership.
+ *
+ * This is free software; you can redistribute it and/or modify it
+ * under the terms of the GNU Lesser General Public License as
+ * published by the Free Software Foundation; either version 2.1 of
+ * the License, or (at your option) any later version.
+ *
+ * This software is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+ * Lesser General Public License for more details.
+ *
+ * You should have received a copy of the GNU Lesser General Public
+ * License along with this software; if not, write to the Free
+ * Software Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA
+ * 02110-1301 USA, or see the FSF site: http://www.fsf.org.
+-->
+
+<xwikidoc version="1.1" reference="Main.SearchPanel" locale="">
+  <web>Main</web>
+  <name>SearchPanel</name>
+  <language/>
+  <defaultLanguage/>
+  <translation>0</translation>
+  <creator>xwiki:XWiki.Admin</creator>
+  <parent>Main.Search</parent>
+  <author>xwiki:XWiki.Admin</author>
+  <contentAuthor>xwiki:XWiki.Admin</contentAuthor>
+  <version>1.6</version>
+  <title>Search Panel</title>
+  <comment/>
+  <minorEdit>false</minorEdit>
+  <syntaxId>xwiki/2.1</syntaxId>
+  <hidden>true</hidden>
+  <content>{{velocity}}
+## Localized label helper: falls back to the given default when the translation key is missing.
+#macro (searchPanelLabel $key $default $result)
+#set ($searchPanelLabel = $services.localization.render($key))##
+#if ($searchPanelLabel == $key)##
+#set ($searchPanelLabel = $default)##
+#end##
+#setVariable("$result" $searchPanelLabel)##
+#end
+#searchPanelLabel('searchpanel.title' '搜索' $panelTitle)
+#searchPanelLabel('searchpanel.input.placeholder' '搜索文档、空间、附件' $panelInputPlaceholder)
+#searchPanelLabel('searchpanel.filters.title' '筛选' $panelFiltersTitle)
+#searchPanelLabel('searchpanel.filter.space' '位置' $panelSpaceLabel)
+#searchPanelLabel('searchpanel.filter.space.placeholder' '按空间名称查找' $panelSpacePlaceholder)
+#searchPanelLabel('searchpanel.filter.creator' '创建人' $panelCreatorLabel)
+#searchPanelLabel('searchpanel.filter.creator.placeholder' '按姓名或账号查找' $panelCreatorPlaceholder)
+#searchPanelLabel('searchpanel.filter.hint' '只在你选定的位置和创建人范围内搜索。' $panelFilterHint)
+#searchPanelLabel('searchpanel.clear' '清除' $panelClearLabel)
+#searchPanelLabel('searchpanel.close' '关闭' $panelCloseLabel)
+#searchPanelLabel('searchpanel.submit' '搜索' $panelSubmitLabel)
+#searchPanelLabel('searchpanel.allResults' '查看全部结果' $panelAllResultsLabel)
+#searchPanelLabel('searchpanel.message.empty' '输入关键字开始搜索，或直接按回车查看全部结果。' $panelEmptyMessage)
+#searchPanelLabel('searchpanel.message.noResults' '没有匹配的文档。' $panelNoResultsMessage)
+#searchPanelLabel('searchpanel.message.loading' '正在搜索…' $panelLoadingMessage)
+#searchPanelLabel('searchpanel.option.noResults' '没有匹配项' $panelOptionNoResults)
+#set ($panelSuggestURL = $xwiki.getURL('Main.SearchPanelSuggest', 'get'))
+#set ($panelSearchURL = $xwiki.getURL('Main.Search'))
+#set ($panelSearchIcon = '&lt;svg class="search-panel-icon" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" focusable="false"&gt;&lt;circle cx="6.5" cy="6.5" r="4.5" fill="none" stroke="currentColor" stroke-width="1.5"/&gt;&lt;line x1="10" y1="10" x2="14" y2="14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/&gt;&lt;/svg&gt;')
+{{html clean="false"}}
+&lt;div class="search-panel" id="search-panel" role="dialog" aria-modal="true" aria-labelledby="search-panel-title"
+  hidden="hidden" data-suggest-url="$escapetool.xml($panelSuggestURL)"
+  data-search-url="$escapetool.xml($panelSearchURL)"
+  data-message-empty="$escapetool.xml($panelEmptyMessage)"
+  data-message-no-results="$escapetool.xml($panelNoResultsMessage)"
+  data-message-loading="$escapetool.xml($panelLoadingMessage)"
+  data-option-no-results="$escapetool.xml($panelOptionNoResults)"&gt;
+  &lt;div class="search-panel-backdrop"&gt;&lt;/div&gt;
+  &lt;div class="search-panel-dialog" role="document"&gt;
+    &lt;aside class="search-panel-filters"&gt;
+      &lt;h2 class="search-panel-filters-title"&gt;$escapetool.xml($panelFiltersTitle)&lt;/h2&gt;
+      &lt;div class="search-panel-filter" data-filter-type="space"&gt;
+        &lt;label class="search-panel-filter-label" for="search-panel-space-input"&gt;$escapetool.xml($panelSpaceLabel)&lt;/label&gt;
+        &lt;div class="search-panel-picker"&gt;
+          &lt;div class="search-panel-picker-field"&gt;
+            &lt;input type="search" class="search-panel-picker-input" id="search-panel-space-input" autocomplete="off"
+              placeholder="$escapetool.xml($panelSpacePlaceholder)" role="combobox" aria-autocomplete="list"
+              aria-expanded="false" aria-controls="search-panel-space-options" /&gt;
+            &lt;span class="search-panel-picker-icon"&gt;$panelSearchIcon&lt;/span&gt;
+          &lt;/div&gt;
+          &lt;ul class="search-panel-picker-options" id="search-panel-space-options" role="listbox" hidden="hidden"&gt;&lt;/ul&gt;
+          &lt;div class="search-panel-selection" hidden="hidden"&gt;
+            &lt;span class="search-panel-selection-label"&gt;&lt;/span&gt;
+            &lt;button type="button" class="search-panel-selection-remove" title="$escapetool.xml($panelClearLabel)"
+              aria-label="$escapetool.xml($panelClearLabel)"&gt;×&lt;/button&gt;
+          &lt;/div&gt;
+        &lt;/div&gt;
+      &lt;/div&gt;
+      &lt;div class="search-panel-filter" data-filter-type="creator"&gt;
+        &lt;label class="search-panel-filter-label" for="search-panel-creator-input"&gt;$escapetool.xml($panelCreatorLabel)&lt;/label&gt;
+        &lt;div class="search-panel-picker"&gt;
+          &lt;div class="search-panel-picker-field"&gt;
+            &lt;input type="search" class="search-panel-picker-input" id="search-panel-creator-input" autocomplete="off"
+              placeholder="$escapetool.xml($panelCreatorPlaceholder)" role="combobox" aria-autocomplete="list"
+              aria-expanded="false" aria-controls="search-panel-creator-options" /&gt;
+            &lt;span class="search-panel-picker-icon"&gt;$panelSearchIcon&lt;/span&gt;
+          &lt;/div&gt;
+          &lt;ul class="search-panel-picker-options" id="search-panel-creator-options" role="listbox" hidden="hidden"&gt;&lt;/ul&gt;
+          &lt;div class="search-panel-selection" hidden="hidden"&gt;
+            &lt;span class="search-panel-selection-label"&gt;&lt;/span&gt;
+            &lt;button type="button" class="search-panel-selection-remove" title="$escapetool.xml($panelClearLabel)"
+              aria-label="$escapetool.xml($panelClearLabel)"&gt;×&lt;/button&gt;
+          &lt;/div&gt;
+        &lt;/div&gt;
+      &lt;/div&gt;
+      &lt;p class="search-panel-filter-hint"&gt;$escapetool.xml($panelFilterHint)&lt;/p&gt;
+    &lt;/aside&gt;
+    &lt;div class="search-panel-main"&gt;
+      &lt;header class="search-panel-header"&gt;
+        &lt;h2 class="search-panel-title" id="search-panel-title"&gt;$escapetool.xml($panelTitle)&lt;/h2&gt;
+        &lt;div class="search-panel-searchbox"&gt;
+          &lt;span class="search-panel-searchbox-icon"&gt;$panelSearchIcon&lt;/span&gt;
+          &lt;input type="search" class="search-panel-input" id="search-panel-input" autocomplete="off"
+            placeholder="$escapetool.xml($panelInputPlaceholder)" aria-label="$escapetool.xml($panelInputPlaceholder)" /&gt;
+        &lt;/div&gt;
+        &lt;button type="button" class="search-panel-close" title="$escapetool.xml($panelCloseLabel)"
+          aria-label="$escapetool.xml($panelCloseLabel)"&gt;×&lt;/button&gt;
+      &lt;/header&gt;
+      &lt;div class="search-panel-results" aria-live="polite"&gt;
+        &lt;p class="search-panel-message"&gt;$escapetool.xml($panelEmptyMessage)&lt;/p&gt;
+        &lt;ul class="search-panel-results-list" hidden="hidden"&gt;&lt;/ul&gt;
+        &lt;a class="search-panel-all" href="#" hidden="hidden"&gt;$escapetool.xml($panelAllResultsLabel)&lt;/a&gt;
+      &lt;/div&gt;
+    &lt;/div&gt;
+  &lt;/div&gt;
+&lt;/div&gt;
+{{/html}}
+{{/velocity}}</content>
+  <object>
+    <name>Main.SearchPanel</name>
+    <number>0</number>
+    <className>XWiki.JavaScriptExtension</className>
+    <guid>38afd80a-9c1b-481e-976f-a208ec095324</guid>
+    <class>
+      <name>XWiki.JavaScriptExtension</name>
+      <customClass/>
+      <customMapping/>
+      <defaultViewSheet/>
+      <defaultEditSheet/>
+      <defaultWeb/>
+      <nameField/>
+      <validationScript/>
+      <cache>
+        <cache>0</cache>
+        <disabled>0</disabled>
+        <displayType>select</displayType>
+        <multiSelect>0</multiSelect>
+        <name>cache</name>
+        <number>5</number>
+        <prettyName>Caching policy</prettyName>
+        <relationalStorage>0</relationalStorage>
+        <separator> </separator>
+        <separators>|, </separators>
+        <size>1</size>
+        <unmodifiable>0</unmodifiable>
+        <values>long|short|default|forbid</values>
+        <classType>com.xpn.xwiki.objects.classes.StaticListClass</classType>
+      </cache>
+      <code>
+        <disabled>0</disabled>
+        <name>code</name>
+        <number>2</number>
+        <prettyName>Code</prettyName>
+        <rows>20</rows>
+        <size>50</size>
+        <unmodifiable>0</unmodifiable>
+        <classType>com.xpn.xwiki.objects.classes.TextAreaClass</classType>
+      </code>
+      <name>
+        <disabled>0</disabled>
+        <name>name</name>
+        <number>1</number>
+        <prettyName>Name</prettyName>
+        <size>30</size>
+        <unmodifiable>0</unmodifiable>
+        <classType>com.xpn.xwiki.objects.classes.StringClass</classType>
+      </name>
+      <parse>
+        <disabled>0</disabled>
+        <displayFormType>select</displayFormType>
+        <displayType>yesno</displayType>
+        <name>parse</name>
+        <number>4</number>
+        <prettyName>Parse content</prettyName>
+        <unmodifiable>0</unmodifiable>
+        <classType>com.xpn.xwiki.objects.classes.BooleanClass</classType>
+      </parse>
+      <use>
+        <cache>0</cache>
+        <disabled>0</disabled>
+        <displayType>select</displayType>
+        <multiSelect>0</multiSelect>
+        <name>use</name>
+        <number>3</number>
+        <prettyName>Use this extension</prettyName>
+        <relationalStorage>0</relationalStorage>
+        <separator> </separator>
+        <separators>|, </separators>
+        <size>1</size>
+        <unmodifiable>0</unmodifiable>
+        <values>currentPage|onDemand|always</values>
+        <classType>com.xpn.xwiki.objects.classes.StaticListClass</classType>
+      </use>
+    </class>
+    <property>
+      <cache>long</cache>
+    </property>
+    <property>
+      <code>require(['jquery'], function($) {
+  'use strict';
+
+  var TRIGGER_SELECTOR = '#search-panel-trigger';
+  var OPEN_EVENT = 'xwiki:searchpanel:open';
+  var MIN_PREVIEW_LENGTH = 2;
+  var HIGHLIGHT_START = '&lt;&lt;&lt;hl&gt;&gt;&gt;';
+  var HIGHLIGHT_STOP = '&lt;&lt;&lt;/hl&gt;&gt;&gt;';
+  var panelPromise = null;
+
+  /**
+   * Load the panel markup (once) and insert it in the body.
+   */
+  function loadPanel() {
+    if (panelPromise) {
+      return panelPromise;
+    }
+    var trigger = $(TRIGGER_SELECTOR);
+    var panelURL = trigger.attr('data-panel-url');
+    if (!panelURL) {
+      return Promise.reject(new Error('Missing search panel URL'));
+    }
+    panelPromise = new Promise(function(resolve, reject) {
+      $.get(panelURL).done(function(markup) {
+        var $panel = $($.parseHTML(markup)).filter('.search-panel').first();
+        if (!$panel.length) {
+          reject(new Error('Invalid search panel markup'));
+          return;
+        }
+        $('body').append($panel);
+        resolve(new SearchPanel($panel, trigger));
+      }).fail(reject);
+    });
+    return panelPromise;
+  }
+
+  function openPanel() {
+    loadPanel().then(function(panel) {
+      panel.open();
+    }, function() {
+      // Ignore: we don't want to break the page if the panel can't be loaded.
+    });
+  }
+
+  /**
+   * Resolve the URL of the search results page in the current wiki.
+   */
+  function getSearchPageURL($panel) {
+    try {
+      var reference = XWiki.Model.resolve('Main.Search', XWiki.EntityType.DOCUMENT);
+      return new XWiki.Document(reference).getURL();
+    } catch (e) {
+      return $panel.attr('data-search-url');
+    }
+  }
+
+  /**
+   * Remove the wiki syntax noise (macros, links, formatting) from the content preview returned by the server.
+   */
+  function cleanSummary(text) {
+    return text
+      .replace(/\{\{[^{}]*\/\}\}/g, ' ')
+      .replace(/\{\{\/?[^{}]*\}\}/g, ' ')
+      .replace(/\{\{|\}\}/g, ' ')
+      .replace(/\[\[([^\]&gt;|]+)&gt;&gt;[^\]]*\]\]/g, '$1')
+      .replace(/\[\[([^\]|]+)\|[^\]]*\]\]/g, '$1')
+      .replace(/\[\[([^\]]+)\]\]/g, '$1')
+      .replace(/#(?:set|if|elseif|else|end|foreach|macro|include|break|stop)\b[^\n]*/g, ' ')
+      .replace(/^\s*\$[^\n]*/gm, ' ')
+      .replace(/[*_]{1,3}([^*_\n]+)[*_]{1,3}/g, '$1')
+      .replace(/[~^]/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  /**
+   * Render the highlights of a content summary (delimited by markers) as bold text.
+   */
+  function appendHighlighted($container, text) {
+    var rest = text;
+    while (rest.length) {
+      var start = rest.indexOf(HIGHLIGHT_START);
+      if (start &lt; 0) {
+        $container.append(document.createTextNode(rest));
+        return;
+      }
+      if (start &gt; 0) {
+        $container.append(document.createTextNode(rest.substring(0, start)));
+      }
+      rest = rest.substring(start + HIGHLIGHT_START.length);
+      var end = rest.indexOf(HIGHLIGHT_STOP);
+      if (end &lt; 0) {
+        $container.append(document.createTextNode(rest));
+        return;
+      }
+      $container.append($('&lt;strong&gt;&lt;/strong&gt;').text(rest.substring(0, end)));
+      rest = rest.substring(end + HIGHLIGHT_STOP.length);
+    }
+  }
+
+  /**
+   * Bold the occurrences of the search query in the given text.
+   */
+  function appendBoldOccurrences($container, text, needle) {
+    if (!needle) {
+      $container.text(text);
+      return;
+    }
+    var lowerText = text.toLowerCase();
+    var lowerNeedle = needle.toLowerCase();
+    var index = 0;
+    while (index &lt; text.length) {
+      var found = lowerText.indexOf(lowerNeedle, index);
+      if (found &lt; 0) {
+        $container.append(document.createTextNode(text.substring(index)));
+        return;
+      }
+      if (found &gt; index) {
+        $container.append(document.createTextNode(text.substring(index, found)));
+      }
+      $container.append($('&lt;strong&gt;&lt;/strong&gt;').text(text.substring(found, found + needle.length)));
+      index = found + needle.length;
+    }
+  }
+
+  function SearchPanel($panel, $trigger) {
+    this.$panel = $panel;
+    this.$trigger = $trigger;
+    this.$input = $panel.find('.search-panel-input');
+    this.$list = $panel.find('.search-panel-results-list');
+    this.$message = $panel.find('.search-panel-message');
+    this.$all = $panel.find('.search-panel-all');
+    this.suggestURL = $panel.attr('data-suggest-url');
+    this.searchURL = getSearchPageURL($panel);
+    this.space = new Picker(this, 'space');
+    this.creator = new Picker(this, 'creator');
+    this.previewTimer = null;
+    this.previewRequest = null;
+    this.lastQuery = '';
+    this.lastFocusedElement = null;
+    this.bindEvents();
+    this.prefill();
+  }
+
+  SearchPanel.prototype.bindEvents = function() {
+    var self = this;
+
+    this.$panel.find('.search-panel-close').on('click', function(event) {
+      event.preventDefault();
+      self.close();
+    });
+    this.$panel.find('.search-panel-backdrop').on('click', function() {
+      self.close();
+    });
+    this.$all.on('click', function(event) {
+      event.preventDefault();
+      self.search();
+    });
+    this.$input.on('input', function() {
+      self.updateAllLink();
+      self.schedulePreview();
+    });
+    this.$input.on('keydown', function(event) {
+      if (event.key === 'Enter') {
+        // Enter refreshes the preview but doesn't leave the panel: the full search page is opened only when the user
+        // clicks the "See all results" link.
+        event.preventDefault();
+        self.updateAllLink();
+        self.schedulePreview();
+      }
+    });
+    this.$panel.on('keydown', function(event) {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        self.close();
+      } else if (event.key === 'Tab') {
+        self.trapFocus(event);
+      }
+    });
+  };
+
+  SearchPanel.prototype.open = function() {
+    this.lastFocusedElement = document.activeElement;
+    this.$panel.removeAttr('hidden');
+    // Force a reflow so that the opening transition is played.
+    void this.$panel[0].offsetWidth;
+    this.$panel.addClass('open');
+    this.$panel.attr('aria-hidden', 'false');
+    this.$trigger.attr('aria-expanded', 'true');
+    $('body').addClass('search-panel-opened');
+    this.$input.trigger('focus');
+  };
+
+  SearchPanel.prototype.close = function() {
+    var self = this;
+    this.$panel.removeClass('open');
+    this.$panel.attr('aria-hidden', 'true');
+    this.$trigger.attr('aria-expanded', 'false');
+    $('body').removeClass('search-panel-opened');
+    window.setTimeout(function() {
+      if (!self.$panel.hasClass('open')) {
+        self.$panel.attr('hidden', 'hidden');
+      }
+    }, 250);
+    if (this.lastFocusedElement &amp;&amp; document.contains(this.lastFocusedElement)) {
+      this.lastFocusedElement.focus();
+    } else {
+      this.$trigger.trigger('focus');
+    }
+  };
+
+  SearchPanel.prototype.isOpen = function() {
+    return this.$panel.hasClass('open');
+  };
+
+  SearchPanel.prototype.trapFocus = function(event) {
+    var nodes = this.$panel[0].querySelectorAll('a[href], button, input, select, textarea, [tabindex]');
+    var focusable = Array.prototype.filter.call(nodes, function(node) {
+      return node.getClientRects().length &gt; 0 &amp;&amp; !node.disabled &amp;&amp; node.getAttribute('tabindex') !== '-1';
+    });
+    if (!focusable.length) {
+      return;
+    }
+    var first = focusable[0];
+    var last = focusable[focusable.length - 1];
+    if (event.shiftKey &amp;&amp; document.activeElement === first) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey &amp;&amp; document.activeElement === last) {
+      event.preventDefault();
+      first.focus();
+    }
+  };
+
+  SearchPanel.prototype.search = function() {
+    var text = $.trim(this.$input.val());
+    var url = new URL(this.searchURL, window.location.href);
+    if (text) {
+      url.searchParams.set('text', text);
+    }
+    if (this.space.value) {
+      url.searchParams.set('f_space_facet', this.space.value);
+    }
+    if (this.creator.value) {
+      url.searchParams.set('f_creator', this.creator.value);
+    }
+    // Note: we intentionally don't set 'r=1' so that the search page can apply its default filters (result type,
+    // locale) through its usual redirect, while keeping our parameters.
+    window.location.assign(url.toString());
+  };
+
+  SearchPanel.prototype.updateAllLink = function() {
+    if ($.trim(this.$input.val())) {
+      this.$all.removeAttr('hidden');
+    } else {
+      this.$all.attr('hidden', 'hidden');
+    }
+  };
+
+  SearchPanel.prototype.onFilterChange = function() {
+    this.schedulePreview();
+  };
+
+  SearchPanel.prototype.schedulePreview = function() {
+    var self = this;
+    window.clearTimeout(this.previewTimer);
+    var text = $.trim(this.$input.val());
+    if (text.length &lt; MIN_PREVIEW_LENGTH) {
+      this.clearPreview();
+      return;
+    }
+    this.previewTimer = window.setTimeout(function() {
+      self.preview(text);
+    }, 300);
+  };
+
+  SearchPanel.prototype.preview = function(text) {
+    var self = this;
+    this.lastQuery = text;
+    if (this.previewRequest) {
+      this.previewRequest.abort();
+    }
+    this.showMessage(this.$panel.attr('data-message-loading'));
+    this.previewRequest = $.getJSON(this.suggestURL, {
+      type: 'document',
+      input: text,
+      space: this.space.value,
+      creator: this.creator.value
+    }).done(function(items) {
+      self.renderPreview(items || []);
+    }).fail(function(jqXHR) {
+      if (jqXHR.statusText !== 'abort') {
+        self.renderPreview([]);
+      }
+    });
+  };
+
+  SearchPanel.prototype.renderPreview = function(items) {
+    var self = this;
+    this.$list.empty();
+    if (!items.length) {
+      this.$list.attr('hidden', 'hidden');
+      this.showMessage(this.$panel.attr('data-message-no-results'));
+      return;
+    }
+    items.forEach(function(item) {
+      var $item = $('&lt;li class="search-panel-result"&gt;&lt;/li&gt;');
+      var $link = $('&lt;a class="search-panel-result-link"&gt;&lt;/a&gt;').attr('href', item.url).appendTo($item);
+      var $title = $('&lt;span class="search-panel-result-title"&gt;&lt;/span&gt;').appendTo($link);
+      appendBoldOccurrences($title, item.label, self.lastQuery);
+      if (item.hint) {
+        $('&lt;span class="search-panel-result-location"&gt;&lt;/span&gt;').text(item.hint).appendTo($link);
+      }
+      if (item.summary) {
+        var $summary = $('&lt;span class="search-panel-result-summary"&gt;&lt;/span&gt;').appendTo($link);
+        appendHighlighted($summary, cleanSummary(item.summary));
+      }
+      self.$list.append($item);
+    });
+    this.hideMessage();
+    this.$list.removeAttr('hidden');
+  };
+
+  SearchPanel.prototype.showMessage = function(message) {
+    this.$list.attr('hidden', 'hidden');
+    this.$message.text(message).removeAttr('hidden');
+  };
+
+  SearchPanel.prototype.hideMessage = function() {
+    this.$message.attr('hidden', 'hidden').empty();
+  };
+
+  SearchPanel.prototype.clearPreview = function() {
+    if (this.previewRequest) {
+      this.previewRequest.abort();
+      this.previewRequest = null;
+    }
+    this.$list.empty().attr('hidden', 'hidden');
+    this.showMessage(this.$panel.attr('data-message-empty'));
+  };
+
+  SearchPanel.prototype.prefill = function() {
+    var params = new URLSearchParams(window.location.search);
+    var text = params.get('text');
+    if (text) {
+      this.$input.val(text);
+      this.schedulePreview();
+    }
+    var space = params.get('f_space_facet');
+    if (space) {
+      this.space.restore(space);
+    }
+    var creator = params.get('f_creator');
+    if (creator) {
+      this.creator.restore(creator);
+    }
+    this.updateAllLink();
+  };
+
+  function Picker(panel, type) {
+    this.panel = panel;
+    this.type = type;
+    this.requestType = type === 'space' ? 'space' : 'user';
+    this.value = null;
+    this.label = null;
+    this.items = [];
+    this.activeIndex = -1;
+    this.visible = false;
+    this.timer = null;
+    this.request = null;
+    this.$filter = panel.$panel.find('.search-panel-filter[data-filter-type="' + type + '"]');
+    this.$input = this.$filter.find('.search-panel-picker-input');
+    this.$options = this.$filter.find('.search-panel-picker-options');
+    this.$field = this.$filter.find('.search-panel-picker-field');
+    this.$selection = this.$filter.find('.search-panel-selection');
+    this.$selectionLabel = this.$filter.find('.search-panel-selection-label');
+    this.bindEvents();
+  }
+
+  Picker.prototype.bindEvents = function() {
+    var self = this;
+
+    this.$input.on('input', function() {
+      window.clearTimeout(self.timer);
+      var text = $.trim(self.$input.val());
+      if (!text) {
+        self.hideOptions();
+        return;
+      }
+      self.timer = window.setTimeout(function() {
+        self.fetch(text);
+      }, 250);
+    });
+    this.$input.on('keydown', function(event) {
+      switch (event.key) {
+        case 'ArrowDown':
+          event.preventDefault();
+          if (self.visible) {
+            self.move(1);
+          } else {
+            self.fetch($.trim(self.$input.val()));
+          }
+          break;
+        case 'ArrowUp':
+          event.preventDefault();
+          if (self.visible) {
+            self.move(-1);
+          }
+          break;
+        case 'Enter':
+          if (self.visible &amp;&amp; self.activeIndex &gt;= 0) {
+            event.preventDefault();
+            event.stopPropagation();
+            self.select(self.items[self.activeIndex]);
+          } else if (self.visible) {
+            event.preventDefault();
+            event.stopPropagation();
+          }
+          break;
+        case 'Escape':
+          if (self.visible) {
+            event.preventDefault();
+            event.stopPropagation();
+            self.hideOptions();
+          }
+          break;
+      }
+    });
+    this.$options.on('mousedown', '.search-panel-option', function(event) {
+      // Use mousedown so that the selection happens before the input loses the focus.
+      event.preventDefault();
+      var index = parseInt($(this).attr('data-index'), 10);
+      self.select(self.items[index]);
+    });
+    this.$selection.find('.search-panel-selection-remove').on('click', function(event) {
+      event.preventDefault();
+      self.clear();
+    });
+  };
+
+  Picker.prototype.fetch = function(text) {
+    var self = this;
+    if (!text) {
+      this.hideOptions();
+      return;
+    }
+    if (this.request) {
+      this.request.abort();
+    }
+    this.request = $.getJSON(this.panel.suggestURL, {
+      type: this.requestType,
+      input: text
+    }).done(function(items) {
+      self.render(items || []);
+    }).fail(function(jqXHR) {
+      if (jqXHR.statusText !== 'abort') {
+        self.render([]);
+      }
+    });
+  };
+
+  Picker.prototype.render = function(items) {
+    var self = this;
+    this.items = items;
+    this.activeIndex = items.length ? 0 : -1;
+    this.$options.empty();
+    if (!items.length) {
+      $('&lt;li class="search-panel-option-empty"&gt;&lt;/li&gt;')
+        .text(this.panel.$panel.attr('data-option-no-results'))
+        .appendTo(this.$options);
+    } else {
+      items.forEach(function(item, index) {
+        var $option = $('&lt;li class="search-panel-option" role="option"&gt;&lt;/li&gt;')
+          .attr('data-index', index)
+          .attr('aria-selected', index === 0 ? 'true' : 'false')
+          .toggleClass('active', index === 0);
+        $('&lt;span class="search-panel-option-label"&gt;&lt;/span&gt;').text(item.label).appendTo($option);
+        if (item.hint) {
+          $('&lt;span class="search-panel-option-hint"&gt;&lt;/span&gt;').text(item.hint).appendTo($option);
+        }
+        self.$options.append($option);
+      });
+    }
+    this.showOptions();
+  };
+
+  Picker.prototype.showOptions = function() {
+    this.visible = true;
+    this.$options.removeAttr('hidden');
+    this.$input.attr('aria-expanded', 'true');
+  };
+
+  Picker.prototype.hideOptions = function() {
+    this.visible = false;
+    this.activeIndex = -1;
+    this.$options.attr('hidden', 'hidden').empty();
+    this.$input.attr('aria-expanded', 'false');
+  };
+
+  Picker.prototype.move = function(delta) {
+    if (!this.items.length) {
+      return;
+    }
+    this.activeIndex = (this.activeIndex + delta + this.items.length) % this.items.length;
+    var $options = this.$options.find('.search-panel-option');
+    $options.removeClass('active').attr('aria-selected', 'false');
+    var $active = $options.eq(this.activeIndex).addClass('active').attr('aria-selected', 'true');
+    var node = $active[0];
+    if (node &amp;&amp; node.scrollIntoView) {
+      node.scrollIntoView({block: 'nearest'});
+    }
+  };
+
+  Picker.prototype.select = function(item) {
+    if (!item) {
+      return;
+    }
+    this.value = item.value;
+    this.label = item.label;
+    this.$input.val('');
+    this.$field.attr('hidden', 'hidden');
+    this.$selectionLabel.text(item.label);
+    this.$selection.attr('title', item.hint ? item.label + ' (' + item.hint + ')' : item.label);
+    this.$selection.removeAttr('hidden');
+    this.hideOptions();
+    this.panel.onFilterChange();
+  };
+
+  Picker.prototype.clear = function() {
+    this.value = null;
+    this.label = null;
+    this.$selection.attr('hidden', 'hidden');
+    this.$field.removeAttr('hidden');
+    this.$input.val('').trigger('focus');
+    this.panel.onFilterChange();
+  };
+
+  Picker.prototype.restore = function(value) {
+    var self = this;
+    $.getJSON(this.panel.suggestURL, {
+      type: this.requestType,
+      value: value
+    }).done(function(items) {
+      if (items &amp;&amp; items.length) {
+        self.select(items[0]);
+      }
+    });
+  };
+
+  $(document).on('click', TRIGGER_SELECTOR, function(event) {
+    event.preventDefault();
+    openPanel();
+  });
+  $(document).on(OPEN_EVENT, function(event) {
+    event.preventDefault();
+    openPanel();
+  });
+});
+</code>
+    </property>
+    <property>
+      <name/>
+    </property>
+    <property>
+      <parse>0</parse>
+    </property>
+    <property>
+      <use>onDemand</use>
+    </property>
+  </object>
+  <object>
+    <name>Main.SearchPanel</name>
+    <number>0</number>
+    <className>XWiki.StyleSheetExtension</className>
+    <guid>052b25ec-081f-4006-8179-ce846f5606c8</guid>
+    <class>
+      <name>XWiki.StyleSheetExtension</name>
+      <customClass/>
+      <customMapping/>
+      <defaultViewSheet/>
+      <defaultEditSheet/>
+      <defaultWeb/>
+      <nameField/>
+      <validationScript/>
+      <cache>
+        <cache>0</cache>
+        <disabled>0</disabled>
+        <displayType>select</displayType>
+        <multiSelect>0</multiSelect>
+        <name>cache</name>
+        <number>5</number>
+        <prettyName>Caching policy</prettyName>
+        <relationalStorage>0</relationalStorage>
+        <separator> </separator>
+        <separators>|, </separators>
+        <size>1</size>
+        <unmodifiable>0</unmodifiable>
+        <values>long|short|default|forbid</values>
+        <classType>com.xpn.xwiki.objects.classes.StaticListClass</classType>
+      </cache>
+      <code>
+        <disabled>0</disabled>
+        <name>code</name>
+        <number>2</number>
+        <prettyName>Code</prettyName>
+        <rows>20</rows>
+        <size>50</size>
+        <unmodifiable>0</unmodifiable>
+        <classType>com.xpn.xwiki.objects.classes.TextAreaClass</classType>
+      </code>
+      <contentType>
+        <cache>0</cache>
+        <disabled>0</disabled>
+        <displayType>select</displayType>
+        <multiSelect>0</multiSelect>
+        <name>contentType</name>
+        <number>6</number>
+        <prettyName>Content Type</prettyName>
+        <relationalStorage>0</relationalStorage>
+        <separator> </separator>
+        <separators>|, </separators>
+        <size>1</size>
+        <unmodifiable>0</unmodifiable>
+        <values>CSS|LESS</values>
+        <classType>com.xpn.xwiki.objects.classes.StaticListClass</classType>
+      </contentType>
+      <name>
+        <disabled>0</disabled>
+        <name>name</name>
+        <number>1</number>
+        <prettyName>Name</prettyName>
+        <size>30</size>
+        <unmodifiable>0</unmodifiable>
+        <classType>com.xpn.xwiki.objects.classes.StringClass</classType>
+      </name>
+      <parse>
+        <disabled>0</disabled>
+        <displayFormType>select</displayFormType>
+        <displayType>yesno</displayType>
+        <name>parse</name>
+        <number>4</number>
+        <prettyName>Parse content</prettyName>
+        <unmodifiable>0</unmodifiable>
+        <classType>com.xpn.xwiki.objects.classes.BooleanClass</classType>
+      </parse>
+      <use>
+        <cache>0</cache>
+        <disabled>0</disabled>
+        <displayType>select</displayType>
+        <multiSelect>0</multiSelect>
+        <name>use</name>
+        <number>3</number>
+        <prettyName>Use this extension</prettyName>
+        <relationalStorage>0</relationalStorage>
+        <separator> </separator>
+        <separators>|, </separators>
+        <size>1</size>
+        <unmodifiable>0</unmodifiable>
+        <values>currentPage|onDemand|always</values>
+        <classType>com.xpn.xwiki.objects.classes.StaticListClass</classType>
+      </use>
+    </class>
+    <property>
+      <cache>long</cache>
+    </property>
+    <property>
+      <code>/* Search panel (Confluence-like quick search) */
+body.search-panel-opened {
+  overflow: hidden;
+}
+
+.search-panel {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 1200;
+  display: flex;
+  justify-content: flex-end;
+}
+
+.search-panel[hidden] {
+  display: none !important;
+}
+
+.search-panel [hidden] {
+  display: none !important;
+}
+
+.search-panel-backdrop {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  background: rgba(9, 30, 66, 0.48);
+  opacity: 0;
+  transition: opacity 0.2s ease-out;
+}
+
+.search-panel.open .search-panel-backdrop {
+  opacity: 1;
+}
+
+.search-panel-dialog {
+  position: relative;
+  display: flex;
+  flex-direction: row;
+  width: min(1080px, 96vw);
+  height: 100%;
+  background: #fff;
+  box-shadow: -8px 0 24px rgba(9, 30, 66, 0.24);
+  transform: translateX(100%);
+  transition: transform 0.25s ease-out;
+}
+
+.search-panel.open .search-panel-dialog {
+  transform: translateX(0);
+}
+
+/* Filters column */
+.search-panel-filters {
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 260px;
+  max-width: 260px;
+  padding: 24px 20px;
+  overflow-y: auto;
+  background: #f7f8fa;
+  border-right: 1px solid #e6e8eb;
+}
+
+.search-panel-filters-title {
+  margin: 0 0 20px;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #6b778c;
+}
+
+.search-panel-filter {
+  margin-bottom: 20px;
+}
+
+.search-panel-filter-label {
+  display: block;
+  margin: 0 0 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #172b4d;
+}
+
+.search-panel-picker {
+  position: relative;
+}
+
+.search-panel-picker-field {
+  position: relative;
+}
+
+.search-panel-picker-icon {
+  position: absolute;
+  top: 50%;
+  left: 10px;
+  transform: translateY(-50%);
+  color: #97a0af;
+  pointer-events: none;
+  line-height: 1;
+}
+
+.search-panel-icon {
+  display: block;
+  width: 16px;
+  height: 16px;
+}
+
+.search-panel-picker-icon .search-panel-icon {
+  width: 14px;
+  height: 14px;
+}
+
+.search-panel .search-panel-picker-input {
+  width: 100%;
+  height: 34px;
+  padding: 6px 10px 6px 32px;
+  font-size: 14px;
+  color: #172b4d;
+  background: #fff;
+  border: 1px solid #cfd4da;
+  border-radius: 4px;
+  box-shadow: none;
+  box-sizing: border-box;
+}
+
+.search-panel .search-panel-picker-input:focus {
+  border-color: #4c9aff;
+  outline: none;
+  box-shadow: 0 0 0 2px rgba(76, 154, 255, 0.25);
+}
+
+.search-panel-picker-options {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  left: 0;
+  z-index: 5;
+  max-height: 280px;
+  margin: 0;
+  padding: 4px 0;
+  overflow-y: auto;
+  list-style: none;
+  background: #fff;
+  border: 1px solid #dfe1e6;
+  border-radius: 4px;
+  box-shadow: 0 8px 16px rgba(9, 30, 66, 0.15);
+}
+
+.search-panel-option {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  cursor: pointer;
+}
+
+.search-panel-option.active,
+.search-panel-option:hover {
+  background: #e9f2ff;
+}
+
+.search-panel-option-label {
+  overflow: hidden;
+  font-size: 14px;
+  color: #172b4d;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.search-panel-option-hint {
+  flex: 0 0 auto;
+  overflow: hidden;
+  font-size: 12px;
+  color: #97a0af;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.search-panel-option-empty {
+  padding: 8px 12px;
+  font-size: 13px;
+  color: #97a0af;
+}
+
+.search-panel-selection {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  font-size: 14px;
+  background: #e9f2ff;
+  border: 1px solid #cce0ff;
+  border-radius: 4px;
+}
+
+.search-panel-selection-label {
+  overflow: hidden;
+  color: #172b4d;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.search-panel-selection-remove {
+  flex: 0 0 auto;
+  font-size: 16px;
+  padding: 0 2px;
+  color: #5e6c84;
+  line-height: 1;
+  cursor: pointer;
+  background: none;
+  border: 0;
+}
+
+.search-panel-selection-remove:hover {
+  color: #172b4d;
+}
+
+.search-panel-filter-hint {
+  margin: 8px 0 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: #97a0af;
+}
+
+/* Results column */
+.search-panel-main {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.search-panel-header {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 20px 24px;
+  border-bottom: 1px solid #e6e8eb;
+}
+
+.search-panel-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: #172b4d;
+  white-space: nowrap;
+}
+
+.search-panel-searchbox {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.search-panel-searchbox-icon {
+  position: absolute;
+  top: 50%;
+  left: 14px;
+  transform: translateY(-50%);
+  color: #97a0af;
+  pointer-events: none;
+  line-height: 1;
+}
+
+.search-panel .search-panel-input {
+  width: 100%;
+  height: 44px;
+  padding: 10px 16px 10px 40px;
+  font-size: 16px;
+  color: #172b4d;
+  background: #fff;
+  border: 1px solid #cfd4da;
+  border-radius: 6px;
+  box-shadow: none;
+  box-sizing: border-box;
+}
+
+.search-panel .search-panel-input:focus {
+  border-color: #4c9aff;
+  outline: none;
+  box-shadow: 0 0 0 2px rgba(76, 154, 255, 0.25);
+}
+
+.search-panel-close {
+  flex: 0 0 auto;
+  font-size: 20px;
+  padding: 6px;
+  color: #5e6c84;
+  line-height: 1;
+  cursor: pointer;
+  background: none;
+  border: 0;
+  border-radius: 4px;
+}
+
+.search-panel-close:hover {
+  color: #172b4d;
+  background: #f4f5f7;
+}
+
+.search-panel-results {
+  flex: 1 1 auto;
+  overflow-y: auto;
+}
+
+.search-panel-message {
+  margin: 0;
+  padding: 24px;
+  font-size: 14px;
+  color: #6b778c;
+}
+
+.search-panel-results-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.search-panel-result {
+  border-bottom: 1px solid #f0f1f3;
+}
+
+.search-panel-result-link {
+  display: block;
+  padding: 12px 24px;
+}
+
+.search-panel-result-link:hover,
+.search-panel-result-link:focus {
+  background: #f5f8fc;
+  text-decoration: none;
+}
+
+.search-panel-result-title {
+  display: block;
+  overflow: hidden;
+  font-size: 15px;
+  color: #172b4d;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.search-panel-result-location {
+  display: block;
+  margin-top: 2px;
+  overflow: hidden;
+  font-size: 12px;
+  color: #6b778c;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.search-panel-result-title strong,
+.search-panel-result-summary strong {
+  font-weight: 700;
+  color: #172b4d;
+  background-color: #fff3c4;
+  border-radius: 2px;
+}
+
+.search-panel-result-summary {
+  display: -webkit-box;
+  margin-top: 4px;
+  overflow: hidden;
+  font-size: 13px;
+  line-height: 1.5;
+  color: #5e6c84;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.search-panel-all {
+  display: block;
+  padding: 12px 24px 24px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+@media (max-width: 767px) {
+  .search-panel-dialog {
+    flex-direction: column;
+    width: 100%;
+  }
+
+  .search-panel-filters {
+    flex: 0 0 auto;
+    max-width: none;
+    max-height: 40vh;
+    padding: 16px;
+    border-right: 0;
+    border-bottom: 1px solid #e6e8eb;
+  }
+
+  .search-panel-header {
+    flex-wrap: wrap;
+    padding: 16px;
+  }
+
+  .search-panel-title {
+    flex: 1 1 auto;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .search-panel-dialog,
+  .search-panel-backdrop {
+    transition: none;
+  }
+}
+</code>
+    </property>
+    <property>
+      <contentType>CSS</contentType>
+    </property>
+    <property>
+      <name/>
+    </property>
+    <property>
+      <parse>0</parse>
+    </property>
+    <property>
+      <use>onDemand</use>
+    </property>
+  </object>
+</xwikidoc>
