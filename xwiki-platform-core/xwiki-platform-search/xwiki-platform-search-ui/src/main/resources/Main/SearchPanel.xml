@@ -146,7 +146,7 @@
     <name>Main.SearchPanel</name>
     <number>0</number>
     <className>XWiki.JavaScriptExtension</className>
-    <guid>a5752996-d9b8-41da-935f-09e1393960a6</guid>
+    <guid>11a3e2cb-72b6-471b-ba9f-d7da44654857</guid>
     <class>
       <name>XWiki.JavaScriptExtension</name>
       <customClass/>
@@ -857,7 +857,7 @@
     <name>Main.SearchPanel</name>
     <number>0</number>
     <className>XWiki.StyleSheetExtension</className>
-    <guid>55565f9b-0c5e-4d17-af5c-9244f42a7093</guid>
+    <guid>4890c36f-8071-4972-ba26-363e6be4e211</guid>
     <class>
       <name>XWiki.StyleSheetExtension</name>
       <customClass/>
@@ -949,7 +949,34 @@
       <cache>long</cache>
     </property>
     <property>
-      <code>/* Search panel (Confluence-like quick search) */
+      <code>/* Make the search trigger blend with the other top menu links (Flamingo renders them as 50px transparent links). */
+#search-panel-trigger {
+  height: 50px;
+  padding: 15px;
+  margin: 0;
+  color: #999;
+  font-size: 14px;
+  line-height: 20px;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  vertical-align: middle;
+}
+
+#search-panel-trigger:hover,
+#search-panel-trigger:focus {
+  color: #333;
+  background: transparent;
+  outline: 0;
+}
+
+#search-panel-trigger .fa,
+#search-panel-trigger .glyphicon {
+  font-size: 14px;
+}
+
+/* Search panel (Confluence-like quick search) */
 body.search-panel-opened {
   overflow: hidden;
 }
