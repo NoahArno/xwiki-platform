@@ -53,6 +53,9 @@ searchpanel.message.empty=Type a keyword to start searching, or press Enter to s
 searchpanel.message.noResults=No matching documents.
 searchpanel.message.loading=Searching...
 searchpanel.option.noResults=No matches
+searchpanel.pagination.previous=Previous
+searchpanel.pagination.next=Next
+searchpanel.pagination.status=Page {0} of {1} ({2} results)
 </content>
   <object>
     <name>Main.SolrTranslations</name>

@@ -41,6 +41,7 @@
 ## Characters that have a special meaning in a Solr query string or that could break the quoted phrases we build.
 #set ($searchPanelUnsafeCharacters = ['+', '-', '&amp;', '|', '!', '(', ')', '{', '}', '[', ']', '^', '~', '*', '?', ':', '/', '"', '&lt;', '&gt;'])
 #set ($searchPanelQuote = '"')
+#set ($searchPanelPageSize = 10)
 
 #**
  * Remove the characters that could break a Solr query built from the user input.
@@ -142,11 +143,14 @@
 #**
  * Search the documents, restricted to the selected space and creator.
  *#
-#macro (searchPanelDocuments $input $space $creator $results)
+#macro (searchPanelDocuments $input $space $creator $start $results $page)
 #set ($searchPanelDocumentInput = $input.trim())##
 #if ($searchPanelDocumentInput != '')##
 #set ($searchPanelQuery = $services.query.createQuery($searchPanelDocumentInput, 'solr'))##
-#set ($discard = $searchPanelQuery.setLimit(5))##
+#set ($discard = $searchPanelQuery.setLimit($searchPanelPageSize))##
+#if ($start &gt; 0)##
+#set ($discard = $searchPanelQuery.setOffset($start))##
+#end##
 #set ($discard = $searchPanelQuery.addFilter('searchExclusions/solr'))##
 #set ($searchPanelQueryFields = $solrConfig.queryFields.get('DOCUMENT'))##
 #if ("$!searchPanelQueryFields" == '')##
@@ -172,6 +176,7 @@
 #end##
 #set ($discard = $searchPanelQuery.bindValue('fq', $searchPanelFilterQueries))##
 #set ($searchPanelResponse = $searchPanelQuery.execute()[0])##
+#set ($discard = $page.put('total', $searchPanelResponse.results.numFound))##
 #foreach ($searchPanelDocument in $searchPanelResponse.results)##
 #set ($searchPanelDocumentReference = $services.solr.resolveDocument($searchPanelDocument))##
 #if ($searchPanelDocumentReference)##
@@ -208,7 +213,19 @@
 #set ($searchPanelDocumentSummary = $stringtool.left($searchPanelDocumentContent.trim(), 300))##
 #end##
 #end##
-#set ($discard = $results.add({'label': $searchPanelDocumentTitle, 'hint': $services.model.serialize($searchPanelDocumentReference.parent, 'local'), 'summary': $searchPanelDocumentSummary, 'url': $xwiki.getURL($searchPanelDocumentReference)}))##
+#set ($searchPanelDocumentAuthor = "$!searchPanelDocument.get('author_display')")##
+#if ("$!searchPanelDocumentAuthor" == '')##
+#set ($searchPanelDocumentAuthor = "$!searchPanelDocument.get('author')")##
+#end##
+#set ($searchPanelDocumentDate = '')##
+#if ($searchPanelDocument.get('date'))##
+#set ($searchPanelDocumentDate = $xwiki.formatDate($searchPanelDocument.get('date')))##
+#end##
+#set ($searchPanelDocumentMeta = '')##
+#if ("$!searchPanelDocumentAuthor" != '')##
+#set ($searchPanelDocumentMeta = $services.localization.render('core.footer.modification', [$searchPanelDocumentAuthor, $searchPanelDocumentDate]))##
+#end##
+#set ($discard = $results.add({'label': $searchPanelDocumentTitle, 'hint': $services.model.serialize($searchPanelDocumentReference.parent, 'local'), 'meta': $searchPanelDocumentMeta, 'summary': $searchPanelDocumentSummary, 'url': $xwiki.getURL($searchPanelDocumentReference)}))##
 #end##
 #end##
 #end##
@@ -249,6 +266,7 @@
 
 ## Process the request.
 #set ($searchPanelResults = [])
+#set ($searchPanelResponseData = $searchPanelResults)
 #set ($searchPanelType = "$!request.type")
 #if ($searchPanelType == 'space')
 #if ("$!request.value" != '')
@@ -263,8 +281,14 @@
 #searchPanelUsers("$!request.input" $searchPanelResults)
 #end
 #elseif ($searchPanelType == 'document')
-#searchPanelDocuments("$!request.input" "$!request.space" "$!request.creator" $searchPanelResults)
+#set ($searchPanelStart = 0)##
+#if ("$!request.start" != '')##
+#set ($searchPanelStart = $numbertool.toNumber($request.start).intValue())##
+#end##
+#set ($searchPanelPage = {'total': 0})##
+#searchPanelDocuments("$!request.input" "$!request.space" "$!request.creator" $searchPanelStart $searchPanelResults $searchPanelPage)##
+#set ($searchPanelResponseData = {'items': $searchPanelResults, 'total': $searchPanelPage.get('total')})##
 #end
-#jsonResponse($searchPanelResults)
+#jsonResponse($searchPanelResponseData)
 {{/velocity}}</content>
 </xwikidoc>

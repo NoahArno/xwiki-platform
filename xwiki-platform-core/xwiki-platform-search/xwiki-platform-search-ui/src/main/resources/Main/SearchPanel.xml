@@ -57,6 +57,9 @@
 #searchPanelLabel('searchpanel.close' '关闭' $panelCloseLabel)
 #searchPanelLabel('searchpanel.submit' '搜索' $panelSubmitLabel)
 #searchPanelLabel('searchpanel.allResults' '查看全部结果' $panelAllResultsLabel)
+#searchPanelLabel('searchpanel.pagination.previous' '上一页' $panelPagePrevLabel)
+#searchPanelLabel('searchpanel.pagination.next' '下一页' $panelPageNextLabel)
+#searchPanelLabel('searchpanel.pagination.status' '第 {0} / {1} 页，共 {2} 条' $panelPageStatusLabel)
 #searchPanelLabel('searchpanel.message.empty' '输入关键字开始搜索，或直接按回车查看全部结果。' $panelEmptyMessage)
 #searchPanelLabel('searchpanel.message.noResults' '没有匹配的文档。' $panelNoResultsMessage)
 #searchPanelLabel('searchpanel.message.loading' '正在搜索…' $panelLoadingMessage)
@@ -71,7 +74,8 @@
   data-message-empty="$escapetool.xml($panelEmptyMessage)"
   data-message-no-results="$escapetool.xml($panelNoResultsMessage)"
   data-message-loading="$escapetool.xml($panelLoadingMessage)"
-  data-option-no-results="$escapetool.xml($panelOptionNoResults)"&gt;
+  data-option-no-results="$escapetool.xml($panelOptionNoResults)"
+  data-page-status="$escapetool.xml($panelPageStatusLabel)"&gt;
   &lt;div class="search-panel-backdrop"&gt;&lt;/div&gt;
   &lt;div class="search-panel-dialog" role="document"&gt;
     &lt;aside class="search-panel-filters"&gt;
@@ -126,6 +130,11 @@
       &lt;div class="search-panel-results" aria-live="polite"&gt;
         &lt;p class="search-panel-message"&gt;$escapetool.xml($panelEmptyMessage)&lt;/p&gt;
         &lt;ul class="search-panel-results-list" hidden="hidden"&gt;&lt;/ul&gt;
+        &lt;div class="search-panel-pagination" hidden="hidden"&gt;
+          &lt;button type="button" class="search-panel-page-prev"&gt;$escapetool.xml($panelPagePrevLabel)&lt;/button&gt;
+          &lt;span class="search-panel-page-status"&gt;&lt;/span&gt;
+          &lt;button type="button" class="search-panel-page-next"&gt;$escapetool.xml($panelPageNextLabel)&lt;/button&gt;
+        &lt;/div&gt;
         &lt;a class="search-panel-all" href="#" hidden="hidden"&gt;$escapetool.xml($panelAllResultsLabel)&lt;/a&gt;
       &lt;/div&gt;
     &lt;/div&gt;
@@ -137,7 +146,7 @@
     <name>Main.SearchPanel</name>
     <number>0</number>
     <className>XWiki.JavaScriptExtension</className>
-    <guid>4e7f4a83-37c0-4886-9c53-c2a48e765be7</guid>
+    <guid>c06b249b-923b-4b3b-ab8b-6ed28f0af2f2</guid>
     <class>
       <name>XWiki.JavaScriptExtension</name>
       <customClass/>
@@ -350,6 +359,10 @@
     this.$list = $panel.find('.search-panel-results-list');
     this.$message = $panel.find('.search-panel-message');
     this.$all = $panel.find('.search-panel-all');
+    this.$pagination = $panel.find('.search-panel-pagination');
+    this.$pageStatus = $panel.find('.search-panel-page-status');
+    this.$pagePrev = $panel.find('.search-panel-page-prev');
+    this.$pageNext = $panel.find('.search-panel-page-next');
     this.suggestURL = $panel.attr('data-suggest-url');
     this.searchURL = getSearchPageURL($panel);
     this.space = new Picker(this, 'space');
@@ -357,6 +370,9 @@
     this.previewTimer = null;
     this.previewRequest = null;
     this.lastQuery = '';
+    this.page = 0;
+    this.pageSize = 10;
+    this.total = 0;
     this.lastFocusedElement = null;
     this.bindEvents();
     this.prefill();
@@ -375,6 +391,18 @@
     this.$all.on('click', function(event) {
       event.preventDefault();
       self.search();
+    });
+    this.$pagePrev.on('click', function(event) {
+      event.preventDefault();
+      if (self.page &gt; 0) {
+        self.loadPage(self.lastQuery, self.page - 1);
+      }
+    });
+    this.$pageNext.on('click', function(event) {
+      event.preventDefault();
+      if (self.page &lt; Math.ceil(self.total / self.pageSize) - 1) {
+        self.loadPage(self.lastQuery, self.page + 1);
+      }
     });
     this.$input.on('input', function() {
       self.updateAllLink();
@@ -485,6 +513,7 @@
   SearchPanel.prototype.schedulePreview = function() {
     var self = this;
     window.clearTimeout(this.previewTimer);
+    this.page = 0;
     var text = $.trim(this.$input.val());
     if (text.length &lt; MIN_PREVIEW_LENGTH) {
       this.clearPreview();
@@ -496,8 +525,12 @@
   };
 
   SearchPanel.prototype.preview = function(text) {
-    var self = this;
     this.lastQuery = text;
+    this.loadPage(text, 0);
+  };
+
+  SearchPanel.prototype.loadPage = function(text, page) {
+    var self = this;
     if (this.previewRequest) {
       this.previewRequest.abort();
     }
@@ -506,14 +539,38 @@
       type: 'document',
       input: text,
       space: this.space.value,
-      creator: this.creator.value
-    }).done(function(items) {
-      self.renderPreview(items || []);
+      creator: this.creator.value,
+      start: page * this.pageSize
+    }).done(function(response) {
+      var items = response &amp;&amp; response.items ? response.items : (response || []);
+      self.total = response &amp;&amp; typeof response.total === 'number' ? response.total : items.length;
+      self.page = page;
+      self.renderPreview(items);
+      self.renderPagination();
     }).fail(function(jqXHR) {
       if (jqXHR.statusText !== 'abort') {
+        self.total = 0;
+        self.page = 0;
         self.renderPreview([]);
+        self.renderPagination();
       }
     });
+  };
+
+  SearchPanel.prototype.renderPagination = function() {
+    var pages = Math.ceil(this.total / this.pageSize);
+    if (pages &lt;= 1) {
+      this.$pagination.attr('hidden', 'hidden');
+      return;
+    }
+    var status = (this.$panel.attr('data-page-status') || '{0} / {1}')
+      .replace('{0}', this.page + 1)
+      .replace('{1}', pages)
+      .replace('{2}', this.total);
+    this.$pageStatus.text(status);
+    this.$pagePrev.prop('disabled', this.page &lt;= 0);
+    this.$pageNext.prop('disabled', this.page &gt;= pages - 1);
+    this.$pagination.removeAttr('hidden');
   };
 
   SearchPanel.prototype.renderPreview = function(items) {
@@ -531,6 +588,9 @@
       appendBoldOccurrences($title, item.label, self.lastQuery);
       if (item.hint) {
         $('&lt;span class="search-panel-result-location"&gt;&lt;/span&gt;').text(item.hint).appendTo($link);
+      }
+      if (item.meta) {
+        $('&lt;span class="search-panel-result-meta"&gt;&lt;/span&gt;').text(item.meta).appendTo($link);
       }
       var summary = item.summary ? cleanSummary(item.summary) : '';
       if (summary) {
@@ -558,6 +618,9 @@
       this.previewRequest = null;
     }
     this.$list.empty().attr('hidden', 'hidden');
+    this.$pagination.attr('hidden', 'hidden');
+    this.total = 0;
+    this.page = 0;
     this.showMessage(this.$panel.attr('data-message-empty'));
   };
 
@@ -794,7 +857,7 @@
     <name>Main.SearchPanel</name>
     <number>0</number>
     <className>XWiki.StyleSheetExtension</className>
-    <guid>0e1e95be-282c-47e9-bbdd-68855cff0f1e</guid>
+    <guid>fd75c2be-f3a4-4638-8ae3-71039f3545d3</guid>
     <class>
       <name>XWiki.StyleSheetExtension</name>
       <customClass/>
@@ -1263,6 +1326,42 @@ body.search-panel-opened {
   color: #5e6c84;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
+}
+
+.search-panel-result-meta {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  color: #97a0af;
+}
+
+.search-panel-pagination {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 12px 24px;
+  border-top: 1px solid #f0f1f3;
+}
+
+.search-panel-pagination button {
+  padding: 4px 10px;
+  font-size: 13px;
+  color: #172b4d;
+  cursor: pointer;
+  background: #fff;
+  border: 1px solid #cfd4da;
+  border-radius: 4px;
+}
+
+.search-panel-pagination button:disabled {
+  color: #b3bac5;
+  cursor: default;
+}
+
+.search-panel-page-status {
+  font-size: 13px;
+  color: #6b778c;
 }
 
 .search-panel-all {

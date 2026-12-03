@@ -53,5 +53,8 @@ searchpanel.message.empty=输入关键字开始搜索，或直接按回车查看
 searchpanel.message.noResults=没有匹配的文档。
 searchpanel.message.loading=正在搜索…
 searchpanel.option.noResults=没有匹配项
+searchpanel.pagination.previous=上一页
+searchpanel.pagination.next=下一页
+searchpanel.pagination.status=第 {0} / {1} 页，共 {2} 条
 </content>
 </xwikidoc>
