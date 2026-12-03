@@ -85,32 +85,41 @@
  * Search the spaces by name or title.
  *#
 #macro (searchPanelSpaces $input $results)
-#searchPanelCleanInput($input $searchPanelSpaceInput)
-#if ($searchPanelSpaceInput != '')##
-#set ($searchPanelStatement = "(spaces:${searchPanelQuote}${searchPanelSpaceInput}${searchPanelQuote} OR title:${searchPanelQuote}${searchPanelSpaceInput}${searchPanelQuote}) AND name_exact:WebHome AND type:DOCUMENT")##
+#searchPanelCleanInput($input $searchPanelSpacesInput)
+#if ($searchPanelSpacesInput != '')##
+#set ($searchPanelSpacesNeedle = $searchPanelSpacesInput.toLowerCase())##
+#set ($searchPanelStatement = "(spaces:${searchPanelQuote}${searchPanelSpacesInput}${searchPanelQuote} OR title:${searchPanelQuote}${searchPanelSpacesInput}${searchPanelQuote}) AND type:DOCUMENT")##
 #set ($searchPanelQuery = $services.query.createQuery($searchPanelStatement, 'solr'))##
-#set ($discard = $searchPanelQuery.setLimit(10))##
+#set ($discard = $searchPanelQuery.setLimit(0))##
 #set ($discard = $searchPanelQuery.bindValue('fq', "wiki:${searchPanelQuote}${xcontext.database}${searchPanelQuote}"))##
+## We only need the spaces of the matching documents, not the documents themselves: a space can contain many
+## documents and we don't want to scan them all (nor to suggest their titles).
+#set ($discard = $searchPanelQuery.bindValue('facet', 'true'))##
+#set ($discard = $searchPanelQuery.bindValue('facet.field', 'space_exact'))##
+#set ($discard = $searchPanelQuery.bindValue('facet.limit', '20'))##
+#set ($discard = $searchPanelQuery.bindValue('facet.mincount', '1'))##
 #set ($searchPanelResponse = $searchPanelQuery.execute()[0])##
-## The same space can be matched by several of its translations, so we keep only the first result per space.
-#set ($searchPanelSeenSpaces = [])##
-#foreach ($searchPanelDocument in $searchPanelResponse.results)##
-#set ($searchPanelDocumentReference = $services.solr.resolveDocument($searchPanelDocument))##
-#if ($searchPanelDocumentReference &amp;&amp; $searchPanelDocumentReference.parent)##
-#set ($searchPanelSpaceReference = $searchPanelDocumentReference.parent)##
-#if (!$searchPanelSeenSpaces.contains($searchPanelSpaceReference))##
-#set ($discard = $searchPanelSeenSpaces.add($searchPanelSpaceReference))##
-#set ($searchPanelDocTitle = $searchPanelDocument.get('title_'))##
-#searchPanelAddSpace($searchPanelSpaceReference "$!searchPanelDocTitle" $results)##
+#foreach ($searchPanelFacetField in $searchPanelResponse.facetFields)##
+#foreach ($searchPanelFacetValue in $searchPanelFacetField.values)##
+#set ($searchPanelSpaceReference = $services.model.resolveSpace($searchPanelFacetValue.name))##
+#set ($searchPanelSpaceLabel = "$!xwiki.getDocument($searchPanelSpaceReference).plainTitle")##
+#if ("$!searchPanelSpaceLabel" == '' || $searchPanelSpaceLabel == 'WebHome')##
+#set ($searchPanelSpaceLabel = $searchPanelSpaceReference.name)##
 #end##
+#if ($searchPanelSpaceReference.name.toLowerCase().contains($searchPanelSpacesNeedle) || $searchPanelSpaceLabel.toLowerCase().contains($searchPanelSpacesNeedle))##
+#searchPanelAddSpace($searchPanelSpaceReference $searchPanelSpaceLabel $results)##
+#if ($results.size() &gt;= 10)##
+#break##
+#end##
+#end##
+#end##
+#if ($results.size() &gt;= 10)##
+#break##
 #end##
 #end##
 #end##
 #end
 
-#**
- * Search the users by display name or account.
- *#
 #macro (searchPanelUsers $input $results)
 #set ($searchPanelUserInput = $input.toLowerCase())##
 #if ($searchPanelUserInput != '')##
