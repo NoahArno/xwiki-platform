@@ -30,7 +30,7 @@
   <parent>Main.SearchPanel</parent>
   <author>xwiki:XWiki.Admin</author>
   <contentAuthor>xwiki:XWiki.Admin</contentAuthor>
-  <version>1.6</version>
+  <version>1.1</version>
   <title>Search Panel Suggestions</title>
   <comment/>
   <minorEdit>false</minorEdit>

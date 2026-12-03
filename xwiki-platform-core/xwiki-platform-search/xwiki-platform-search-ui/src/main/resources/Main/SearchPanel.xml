@@ -30,7 +30,7 @@
   <parent>Main.Search</parent>
   <author>xwiki:XWiki.Admin</author>
   <contentAuthor>xwiki:XWiki.Admin</contentAuthor>
-  <version>1.6</version>
+  <version>1.1</version>
   <title>Search Panel</title>
   <comment/>
   <minorEdit>false</minorEdit>
@@ -137,7 +137,7 @@
     <name>Main.SearchPanel</name>
     <number>0</number>
     <className>XWiki.JavaScriptExtension</className>
-    <guid>38afd80a-9c1b-481e-976f-a208ec095324</guid>
+    <guid>e0562da8-e07c-46ee-89f1-fab1c10f1d62</guid>
     <class>
       <name>XWiki.JavaScriptExtension</name>
       <customClass/>
@@ -788,7 +788,7 @@
     <name>Main.SearchPanel</name>
     <number>0</number>
     <className>XWiki.StyleSheetExtension</className>
-    <guid>052b25ec-081f-4006-8179-ce846f5606c8</guid>
+    <guid>38b7c68c-d9f0-44a2-95fc-409a449799ae</guid>
     <class>
       <name>XWiki.StyleSheetExtension</name>
       <customClass/>
