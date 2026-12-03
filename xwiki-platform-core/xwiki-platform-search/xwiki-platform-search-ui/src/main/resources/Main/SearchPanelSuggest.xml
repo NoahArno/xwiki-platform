@@ -36,7 +36,8 @@
   <minorEdit>false</minorEdit>
   <syntaxId>xwiki/2.1</syntaxId>
   <hidden>true</hidden>
-  <content>{{velocity output="false"}}
+  <content>{{include reference="Main.SolrSearchConfig" /}}
+{{velocity output="false"}}
 ## Characters that have a special meaning in a Solr query string or that could break the quoted phrases we build.
 #set ($searchPanelUnsafeCharacters = ['+', '-', '&amp;', '|', '!', '(', ')', '{', '}', '[', ']', '^', '~', '*', '?', ':', '/', '"', '&lt;', '&gt;'])
 #set ($searchPanelQuote = '"')
@@ -147,12 +148,20 @@
 #set ($searchPanelQuery = $services.query.createQuery($searchPanelDocumentInput, 'solr'))##
 #set ($discard = $searchPanelQuery.setLimit(5))##
 #set ($discard = $searchPanelQuery.addFilter('searchExclusions/solr'))##
-#set ($discard = $searchPanelQuery.bindValue('qf', 'title^10.0 name^10.0 doccontent^2.0 filename^0.4 attcontent^0.4'))##
-## Ask for highlights so that we can display a content snippet for each result.
-#set ($discard = $searchPanelQuery.bindValue('hl', 'true'))##
-#set ($discard = $searchPanelQuery.bindValue('hl.snippets', '1'))##
-#set ($discard = $searchPanelQuery.bindValue('hl.fragsize', '180'))##
+#set ($searchPanelQueryFields = $solrConfig.queryFields.get('DOCUMENT'))##
+#if ("$!searchPanelQueryFields" == '')##
+#set ($searchPanelQueryFields = 'title^10.0 name^10.0 doccontent^2.0')##
+#end##
+#set ($discard = $searchPanelQuery.bindValue('qf', $searchPanelQueryFields))##
+#if ("$!solrConfig.minShouldMatch" != '')##
+#set ($discard = $searchPanelQuery.bindValue('mm', $solrConfig.minShouldMatch))##
+#end##
+#if ("$!solrConfig.tieBreaker" != '')##
+#set ($discard = $searchPanelQuery.bindValue('tie', $solrConfig.tieBreaker))##
+#end##
 #set ($searchPanelFilterQueries = ["type:DOCUMENT", "wiki:${searchPanelQuote}${xcontext.database}${searchPanelQuote}"])##
+#set ($searchPanelLocaleFilter = "locales:${searchPanelQuote}${xcontext.locale}${searchPanelQuote} OR locales:${searchPanelQuote}${searchPanelQuote}")##
+#set ($discard = $searchPanelFilterQueries.add($searchPanelLocaleFilter))##
 #if ("$!space" != '')##
 #set ($searchPanelSpaceValue = $space.replace('"', ' '))##
 #set ($discard = $searchPanelFilterQueries.add("space_facet:${searchPanelQuote}${searchPanelSpaceValue}${searchPanelQuote}"))##
@@ -196,7 +205,7 @@
 #set ($searchPanelDocumentContent = "$!xwiki.getDocument($searchPanelDocumentReference).content")##
 #end##
 #if ("$!searchPanelDocumentContent" != '')##
-#set ($searchPanelDocumentSummary = $stringtool.left($searchPanelDocumentContent.trim(), 240))##
+#set ($searchPanelDocumentSummary = $stringtool.left($searchPanelDocumentContent.trim(), 300))##
 #end##
 #end##
 #set ($discard = $results.add({'label': $searchPanelDocumentTitle, 'hint': $services.model.serialize($searchPanelDocumentReference.parent, 'local'), 'summary': $searchPanelDocumentSummary, 'url': $xwiki.getURL($searchPanelDocumentReference)}))##
