@@ -163,6 +163,10 @@
 #if ("$!solrConfig.tieBreaker" != '')##
 #set ($discard = $searchPanelQuery.bindValue('tie', $solrConfig.tieBreaker))##
 #end##
+## Ask for highlights so that we can display the content segments that match the query.
+#set ($discard = $searchPanelQuery.bindValue('hl', 'true'))##
+#set ($discard = $searchPanelQuery.bindValue('hl.snippets', '3'))##
+#set ($discard = $searchPanelQuery.bindValue('hl.fragsize', '300'))##
 #set ($searchPanelFilterQueries = ["type:DOCUMENT", "wiki:${searchPanelQuote}${xcontext.database}${searchPanelQuote}"])##
 #set ($searchPanelLocaleFilter = "locales:${searchPanelQuote}${xcontext.locale}${searchPanelQuote} OR locales:${searchPanelQuote}${searchPanelQuote}")##
 #set ($discard = $searchPanelFilterQueries.add($searchPanelLocaleFilter))##
@@ -191,11 +195,16 @@
 #if ($searchPanelDocumentSummary == '' &amp;&amp; $searchPanelField.key.startsWith('doccontent'))##
 #set ($searchPanelMatches = $searchPanelField.value)##
 #if ($searchPanelMatches &amp;&amp; $searchPanelMatches.size() &gt; 0)##
-#set ($searchPanelDocumentSummary = $searchPanelMatches.get(0))##
+#foreach ($searchPanelMatch in $searchPanelMatches)##
+#if ($searchPanelDocumentSummary != '')##
+#set ($searchPanelDocumentSummary = "${searchPanelDocumentSummary} … ")##
+#end##
+#set ($searchPanelDocumentSummary = "${searchPanelDocumentSummary}${searchPanelMatch}")##
+#end##
 #set ($searchPanelDocumentSummary = $searchPanelDocumentSummary.replace('&lt;span class="search-text-highlight"&gt;', '&lt;&lt;&lt;hl&gt;&gt;&gt;'))##
 #set ($searchPanelDocumentSummary = $searchPanelDocumentSummary.replace('&lt;span class="search-text-highlight-stop"&gt;&lt;/span&gt;&lt;/span&gt;', '&lt;&lt;&lt;/hl&gt;&gt;&gt;'))##
 #set ($searchPanelDocumentSummary = $searchPanelDocumentSummary.trim())##
-#set ($searchPanelDocumentSummary = $stringtool.left($searchPanelDocumentSummary, 180))##
+#set ($searchPanelDocumentSummary = $stringtool.left($searchPanelDocumentSummary, 600))##
 #end##
 #end##
 #end##
@@ -210,7 +219,7 @@
 #set ($searchPanelDocumentContent = "$!xwiki.getDocument($searchPanelDocumentReference).content")##
 #end##
 #if ("$!searchPanelDocumentContent" != '')##
-#set ($searchPanelDocumentSummary = $stringtool.left($searchPanelDocumentContent.trim(), 300))##
+#set ($searchPanelDocumentSummary = $stringtool.left($searchPanelDocumentContent.trim(), 400))##
 #end##
 #end##
 #set ($searchPanelDocumentAuthor = "$!searchPanelDocument.get('author_display')")##

@@ -146,7 +146,7 @@
     <name>Main.SearchPanel</name>
     <number>0</number>
     <className>XWiki.JavaScriptExtension</className>
-    <guid>c06b249b-923b-4b3b-ab8b-6ed28f0af2f2</guid>
+    <guid>a5752996-d9b8-41da-935f-09e1393960a6</guid>
     <class>
       <name>XWiki.JavaScriptExtension</name>
       <customClass/>
@@ -857,7 +857,7 @@
     <name>Main.SearchPanel</name>
     <number>0</number>
     <className>XWiki.StyleSheetExtension</className>
-    <guid>fd75c2be-f3a4-4638-8ae3-71039f3545d3</guid>
+    <guid>55565f9b-0c5e-4d17-af5c-9244f42a7093</guid>
     <class>
       <name>XWiki.StyleSheetExtension</name>
       <customClass/>
@@ -1318,14 +1318,12 @@ body.search-panel-opened {
 }
 
 .search-panel-result-summary {
-  display: -webkit-box;
+  display: block;
   margin-top: 4px;
-  overflow: hidden;
   font-size: 13px;
-  line-height: 1.5;
+  line-height: 1.6;
   color: #5e6c84;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
+  white-space: normal;
 }
 
 .search-panel-result-meta {
