@@ -96,19 +96,22 @@ CKEDITOR.editorConfig = function(config) {
     disableNativeSpellChecker: false,
     // This is used in CKEditor.FileUploader so we must keep them in sync.
     fileTools_defaultFileName: '__fileCreatedFromDataURI__', // jshint ignore:line
-    // The fonts proposed in the Font drop down, in the "name/CSS font family" format expected by CKEditor. We list the
-    // fonts that are commonly used in Chinese documents so that users can apply them to a text selection, like in a
-    // word processor, and we put the font name first and the English / macOS names after it because the CSS font
-    // family is matched against the names known by the browser. Note that each font stack ends with a generic family
-    // so that the clients that don't have the font installed (e.g. most of the Linux distributions) fall back to the
-    // default serif / sans-serif font instead of showing empty boxes.
+    // The fonts proposed in the Font drop down, in the "name/CSS font family" format expected by CKEditor. We keep the
+    // CKEditor default fonts (Arial, Georgia, Times New Roman, etc.) and append the fonts that are commonly used in
+    // Chinese documents, so that users can apply them to a text selection, like in a word processor. The English /
+    // macOS names are listed after the Chinese one because the CSS font family is matched against the names known by
+    // the browser, and each font stack ends with a generic family so that the clients that don't have the font
+    // installed (e.g. most of the Linux distributions) fall back to the default serif / sans-serif font instead of
+    // showing empty boxes.
     font_names: [ // jshint ignore:line
+      // Keep the default fonts, in the order defined by CKEditor.
+      typeof config.font_names === 'string' ? config.font_names : '', // jshint ignore:line
       '宋体/SimSun, Songti SC, STSong, serif',
       '黑体/SimHei, Heiti SC, STHeiti, sans-serif',
       '楷体/KaiTi, Kaiti SC, STKaiti, serif',
       '仿宋/FangSong, STFangsong, FandolFang, serif',
       '微软雅黑/Microsoft YaHei, PingFang SC, Hiragino Sans GB, sans-serif'
-    ].join(';'),
+    ].filter(Boolean).join(';'),
     // The editor input is a full HTML page because we need to include the XWiki skin (in order to achieve WYSIWYG).
     fullPage: true,
     // The maximum image width is limited from the skin to 100% of the available page width (responsive images).
