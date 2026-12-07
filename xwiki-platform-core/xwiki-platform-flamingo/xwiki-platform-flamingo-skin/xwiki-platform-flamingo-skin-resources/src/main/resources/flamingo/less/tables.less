@@ -117,6 +117,12 @@
  with this class.
 
  The live tables and the responsive tables are excluded because they provide their own borders and layout.
+
+ The border is marked as "!important" because the content pasted from other applications (Confluence, Word, WPS, ...)
+ usually carries an inline "border: none" on the table cells, and an inline style always wins over the skin style
+ sheets. Without "!important" these tables would be displayed without any grid, which is not what the users expect
+ (Confluence always draws a full grid around the table cells). Note that this also overrides any custom cell border
+ coming from the pasted content (e.g. a colored, thicker border).
 */
 #xwikicontent,
 .cke_editable {
@@ -129,7 +135,7 @@
     > tbody > tr > td,
     > tfoot > tr > th,
     > tfoot > tr > td {
-      border: 1px solid @table-border-color;
+      border: 1px solid @table-border-color !important;
     }
   }
 }
