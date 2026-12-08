@@ -183,6 +183,11 @@
 ## Apply the configured page exclusions.
 #set ($config = $xwiki.getDocument('PanelsCode.NavigationConfiguration'))
 #set ($exclusions = $collectiontool.set)
+## Never show the XWiki space in the navigation tree. It contains one page per user profile (titled
+## "employeeId's profile"), so displaying it would expose the full personnel list, including disabled
+## (departed) users. People should be reached through the User Directory instead, which already hides
+## disabled profiles by default (hideDisabledProfiles=1).
+#set ($discard = $exclusions.add('space:XWiki'))
 #set ($defaultDocumentName = $services.model.getEntityReference('DOCUMENT', 'default').name)
 ## Exclude top level extension pages.
 #if ($config.getValue('excludeTopLevelExtensionPages') == 1)
@@ -244,7 +249,9 @@
   #set ($spaceHomeFull = "${topLevelSpace}.WebHome")
   #set ($spaceHomeDoc = $xwiki.getDocument($spaceHomeFull))
   #set ($spaceClassObj = $spaceHomeDoc.getObject('SpaceCode.SpaceClass'))
-  #if ($spaceClassObj)
+  ## The XWiki space is reserved for user profiles and system pages: don't scope the tree to it even if its
+  ## WebHome was accidentally registered as a space, otherwise its children (all user profiles) would be shown.
+  #if ($spaceClassObj &amp;&amp; $topLevelSpace != 'XWiki')
     #set ($spaceRoot = "document:${xcontext.database}:${topLevelSpace}.WebHome")
     ## Override the cache key to be space-specific so invalidation targets this space.
     #set ($navigationCacheKey = $topLevelSpace)
