@@ -1,8 +1,15 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 
-import { loadConfigFromObject, resolveApplicationURL } from '../lib/config.js';
+import {
+  loadConfigFromObject,
+  resolveApplicationURL,
+  resolveOaKey,
+  rewriteViewURLToEdit
+} from '../lib/config.js';
 
 test('fills defaults for an eight-user realtime run', () => {
   const config = loadConfigFromObject({
@@ -210,4 +217,71 @@ test('leaves a proper edit URL untouched', () => {
   });
 
   assert.equal(config.editURL, 'http://localhost:8080/xwiki/bin/edit/Main/WebHome?editor=wysiwyg');
+});
+
+test('defaults to form login and rejects an unknown login.mode', () => {
+  const config = loadConfigFromObject({
+    baseURL: 'http://localhost:8080/xwiki',
+    editURL: 'http://localhost:8080/xwiki/bin/edit/Test/Page?editor=wysiwyg',
+    minUsers: 1,
+    users: [{ id: 'U1', username: 'user1', password: 'secret' }]
+  });
+  assert.equal(config.login.mode, 'form');
+  assert.equal(config.login.oa.path, '/oa-login');
+
+  assert.throws(() => loadConfigFromObject({
+    baseURL: 'http://localhost:8080/xwiki',
+    editURL: 'http://localhost:8080/xwiki/bin/edit/Test/Page?editor=wysiwyg',
+    minUsers: 1,
+    login: { mode: 'sso' },
+    users: [{ id: 'U1', username: 'user1', password: 'secret' }]
+  }), /login\.mode must be "form" or "oa"/);
+});
+
+test('requires a signing key when login.mode is oa', () => {
+  const base = {
+    baseURL: 'http://localhost:8080/xwiki',
+    editURL: 'http://localhost:8080/xwiki/bin/edit/Test/Page?editor=wysiwyg',
+    minUsers: 1,
+    login: { mode: 'oa' },
+    users: [{ id: 'U1', username: 'user1', password: 'secret' }]
+  };
+  const previous = process.env.XWIKI_OA_KEY;
+  delete process.env.XWIKI_OA_KEY;
+  try {
+    assert.throws(() => loadConfigFromObject(base), /no signing key/);
+    const config = loadConfigFromObject({ ...base, login: { mode: 'oa', oa: { key: 'k3y' } } });
+    assert.equal(config.login.mode, 'oa');
+    assert.equal(resolveOaKey(config.login), 'k3y');
+  } finally {
+    if (previous === undefined) {
+      delete process.env.XWIKI_OA_KEY;
+    } else {
+      process.env.XWIKI_OA_KEY = previous;
+    }
+  }
+});
+
+test('reads the OA key from a server xwiki.cfg', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'oa-key-'));
+  const cfgPath = path.join(dir, 'xwiki.cfg');
+  fs.writeFileSync(cfgPath, 'xwiki.authentication.oa.key = s3cr3t\n', 'utf8');
+  try {
+    const login = { mode: 'oa', oa: { path: '/oa-login', pid: 'p', key: '', keyFile: '', xwikiCfg: cfgPath } };
+    assert.equal(resolveOaKey(login), 's3cr3t');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('rewrites a view URL reached through a short link into the edit URL', () => {
+  assert.equal(
+    rewriteViewURLToEdit('http://100.115.113.188:8080/xwiki/bin/view/Space/Page?editor=wysiwyg'),
+    'http://100.115.113.188:8080/xwiki/bin/edit/Space/Page?editor=wysiwyg'
+  );
+  assert.equal(
+    rewriteViewURLToEdit('http://host/xwiki/bin/view/Space/Page'),
+    'http://host/xwiki/bin/edit/Space/Page?editor=wysiwyg'
+  );
+  assert.equal(rewriteViewURLToEdit('http://host/xwiki/bin/edit/Space/Page?editor=wysiwyg'), null);
 });

@@ -1,23 +1,43 @@
 #!/usr/bin/env node
+import crypto from 'node:crypto';
 import path from 'node:path';
 import process from 'node:process';
 import { chromium } from 'playwright';
 
-import { loadConfigFile, resolveApplicationURL } from './lib/config.js';
+import {
+  loadConfigFile,
+  resolveApplicationURL,
+  resolveOaKey,
+  rewriteViewURLToEdit
+} from './lib/config.js';
 import { createRecorder, ensureDirectory, writeJson } from './lib/diagnostics.js';
 import { createRandomActionPool, pickRandomAction, randomInteger } from './lib/random-editing.js';
 
 async function main() {
   const configPath = getArg('--config') || 'config.json';
   const config = loadConfigFile(configPath);
+
+  if (process.argv.includes('--check-config')) {
+    await reportConfig(config, configPath);
+    return;
+  }
+
   ensureDirectory(config.artifactsDir);
 
   const recorder = createRecorder(config);
   recorder.event('run-start', {
     users: config.users.map(user => user.id),
     editURL: config.editURL,
+    loginMode: config.login.mode,
     artifactsDir: config.artifactsDir
   });
+  if (/\/p\/[^/]+/.test(new URL(config.editURL).pathname)) {
+    recorder.event('edit-url-short-link', {
+      url: config.editURL,
+      message: '/p/<code> is a short link that 302-redirects to /bin/view/...; the editor is ' +
+        'loaded through the rebuilt /bin/edit/... URL. Prefer pasting the real edit URL.'
+    });
+  }
 
   const browser = await chromium.launch({
     headless: config.headless,
@@ -398,6 +418,18 @@ async function createSession(browser, config, recorder, user, index) {
   await login(page, config, user, recorder);
   await page.goto(config.editURL, { waitUntil: 'domcontentloaded' });
   await page.waitForLoadState('networkidle').catch(() => {});
+
+  // A short link (/xwiki/p/<code>) or a plain view URL 302-redirects to /bin/view/...,
+  // where the editor never loads. Rebuild the equivalent /bin/edit/... URL once.
+  if (/\/bin\/view\//.test(page.url())) {
+    const rewritten = rewriteViewURLToEdit(page.url());
+    if (rewritten) {
+      recorder.event('edit-url-rewritten', { userId: user.id, from: page.url(), to: rewritten });
+      await page.goto(rewritten, { waitUntil: 'domcontentloaded' });
+      await page.waitForLoadState('networkidle').catch(() => {});
+    }
+  }
+
   recorder.event('edit-page-opened', { userId: user.id, url: page.url() });
 
   if (/\/bin\/view\//.test(page.url())) {
@@ -410,6 +442,66 @@ async function createSession(browser, config, recorder, user, index) {
   }
 
   return { user, context, page, userDir, editor: null };
+}
+
+
+// Offline self-check: print the resolved config and, for OA login, probe the real
+// /oa-login endpoint with a signed URL so key/account problems show up in seconds
+// instead of as a 30s browser timeout.
+async function reportConfig(config, configPath) {
+  const login = config.login;
+  const oaKey = login.mode === 'oa' ? resolveOaKey(login) : '';
+  console.log(JSON.stringify({
+    configFile: path.resolve(configPath),
+    baseURL: config.baseURL,
+    editURL: config.editURL,
+    users: config.users.map(user => `${user.id}:${user.username}`),
+    login: {
+      mode: login.mode,
+      path: login.mode === 'oa' ? login.oa.path : login.path,
+      oaKeyFound: login.mode === 'oa' ? Boolean(oaKey) : undefined,
+      oaKeyLength: login.mode === 'oa' ? oaKey.length : undefined
+    }
+  }, null, 2));
+
+  if (login.mode !== 'oa') {
+    console.log('\n[INFO] login.mode = "form": the script will fill the username/password form.');
+    console.log('       If this instance uses OA SSO (/oa-login), set "login": { "mode": "oa", ... }.');
+    return;
+  }
+
+  if (typeof fetch !== 'function') {
+    console.log('\n[INFO] Node.js without fetch; skip the OA probe.');
+    return;
+  }
+
+  const user = config.users[0];
+  const pid = login.oa.pid;
+  const timestamp = String(Date.now());
+  const sign = crypto.createHash('md5').update(pid + user.username + timestamp + oaKey).digest('hex');
+  const probe = `${resolveApplicationURL(config, login.oa.path)}?pid=${encodeURIComponent(pid)}` +
+    `&userLoginId=${encodeURIComponent(user.username)}&timestamp=${timestamp}&sign=${sign}`;
+
+  try {
+    const response = await fetch(probe, { redirect: 'manual' });
+    const body = response.status < 300 || response.status >= 400 ? await response.text() : '';
+    const failure = /签名校验失败|缺少必填参数|密钥未设置|系统配置错误|不存在/.exec(body);
+    if (failure) {
+      console.log(`\n[FAIL] OA login probe for "${user.username}" -> HTTP ${response.status}: ${failure[0]}`);
+      console.log(body.trim().slice(0, 300));
+      process.exitCode = 1;
+    } else if (response.status >= 300 && response.status < 400) {
+      console.log(`\n[OK] OA login probe for "${user.username}" -> HTTP ${response.status} ` +
+        `${response.headers.get('location') || ''}`);
+      console.log('Key and account look fine; run.bat should log in.');
+    } else {
+      console.log(`\n[WARN] OA login probe -> HTTP ${response.status}. ` +
+        'Check baseURL and that /oa-login is deployed.');
+    }
+  } catch (error) {
+    console.log(`\n[FAIL] Cannot reach ${config.baseURL}: ${error.message}`);
+    process.exitCode = 1;
+  }
 }
 
 function attachPageDiagnostics(page, recorder, userId) {
@@ -448,15 +540,74 @@ function truncateText(text, maxLength) {
 }
 
 async function login(page, config, user, recorder) {
+  if (config.login.mode === 'oa') {
+    await loginWithOa(page, config, user, recorder);
+    return;
+  }
+
   const loginURL = resolveApplicationURL(config, config.login.path);
   await page.goto(loginURL, { waitUntil: 'domcontentloaded' });
+
+  // Instances wired to an external SSO often have no local password form at all,
+  // so fail fast with an actionable message instead of a 30s locator timeout.
+  try {
+    await page.waitForSelector(config.login.usernameSelector, { state: 'visible', timeout: 15000 });
+  } catch {
+    const hint = await detectOaLogin(page, config);
+    throw new Error(
+      `No login form (${config.login.usernameSelector}) on "${page.url()}". ` +
+      'Check login.path in config.json, or the test accounts may not have a local password.' + hint
+    );
+  }
+
   await page.fill(config.login.usernameSelector, user.username);
   await page.fill(config.login.passwordSelector, user.password);
   await Promise.all([
     page.waitForLoadState('networkidle').catch(() => {}),
     page.click(config.login.submitSelector)
   ]);
-  recorder.event('login-submitted', { userId: user.id, url: page.url() });
+  recorder.event('login-submitted', { userId: user.id, url: page.url(), mode: 'form' });
+}
+
+async function loginWithOa(page, config, user, recorder) {
+  const key = resolveOaKey(config.login);
+  if (!key) {
+    throw new Error('login.mode is "oa" but no signing key was found (login.oa.key, ' +
+      'login.oa.keyFile, login.oa.xwikiCfg or XWIKI_OA_KEY).');
+  }
+  const pid = config.login.oa.pid;
+  const timestamp = String(Date.now());
+  const sign = crypto.createHash('md5').update(pid + user.username + timestamp + key).digest('hex');
+  const loginURL = resolveApplicationURL(config, config.login.oa.path);
+  const url = `${loginURL}?pid=${encodeURIComponent(pid)}` +
+    `&userLoginId=${encodeURIComponent(user.username)}` +
+    `&timestamp=${timestamp}&sign=${sign}`;
+
+  await page.goto(url, { waitUntil: 'domcontentloaded' });
+
+  const body = await page.locator('body').innerText().catch(() => '');
+  const failure = /签名校验失败|缺少必填参数|密钥未设置|系统配置错误|不存在/.exec(body);
+  if (failure) {
+    throw new Error(`OA SSO login failed for "${user.username}" (${failure[0]}). ` +
+      'Make sure login.oa.key matches xwiki.authentication.oa.key on the server and that the ' +
+      'account exists in XWiki.\nPage said: ' + body.trim().slice(0, 300));
+  }
+  recorder.event('login-submitted', { userId: user.id, url: page.url(), mode: 'oa' });
+}
+
+async function detectOaLogin(page, config) {
+  try {
+    const probeURL = `${resolveApplicationURL(config, config.login.oa.path)}?probe=1`;
+    const response = await page.request.get(probeURL);
+    const text = await response.text();
+    if (/缺少必填参数|userLoginId|签名/.test(text)) {
+      return ` This instance looks like it uses OA SSO (${probeURL}): set "login": { "mode": "oa" } ` +
+        'and provide login.oa.key (or login.oa.xwikiCfg / XWIKI_OA_KEY).';
+    }
+  } catch {
+    // Probe is best-effort only.
+  }
+  return '';
 }
 
 async function prepareEditor(session, config, recorder) {

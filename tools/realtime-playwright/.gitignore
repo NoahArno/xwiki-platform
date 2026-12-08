@@ -1,3 +1,5 @@
 offline-bundle/
 realtime-playwright-offline-windows.zip
 artifacts/
+config.json
+verify/results/

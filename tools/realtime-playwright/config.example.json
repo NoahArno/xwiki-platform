@@ -1,6 +1,20 @@
 {
   "baseURL": "http://localhost:8080/xwiki",
-  "editURL": "http://localhost:8080/xwiki/bin/view/Main/#edit",
+  "editURL": "http://localhost:8080/xwiki/bin/edit/Sandbox/RealtimePerf?editor=wysiwyg",
+  "login": {
+    "mode": "form",
+    "path": "/bin/login/XWiki/XWikiLogin",
+    "usernameSelector": "input[name=\"j_username\"], input[name=\"username\"], input#j_username",
+    "passwordSelector": "input[name=\"j_password\"], input[name=\"password\"], input#j_password",
+    "submitSelector": "#loginForm input[type=\"submit\"], #loginForm button[type=\"submit\"]",
+    "oa": {
+      "path": "/oa-login",
+      "pid": "realtime-perf",
+      "key": "",
+      "keyFile": "",
+      "xwikiCfg": ""
+    }
+  },
   "headless": false,
   "minUsers": 5,
   "artifactsDir": "artifacts",

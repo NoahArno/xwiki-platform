@@ -54,6 +54,70 @@ node experience-realtime.mjs --users 4 --ime \
 
 `Sandbox/RealtimeImeTest` 是本次专门创建的纯文本测试页；也可以在原编辑 URL 后加 `&force=1` 强制进入。
 
+## 登录方式（表单登录 / OA SSO）
+
+脚本支持两种登录，由 `login.mode` 选择：
+
+| 模式 | 适用 | 需要的配置 |
+| --- | --- | --- |
+| `form`（默认） | 标准 XWiki，`/bin/login/XWiki/XWikiLogin` 有用户名密码表单 | `login.path` + 三个 selector；`users[].password` 必须正确 |
+| `oa` | 内网经 OA 单点登录的实例（`/xwiki/oa-login`），**没有** `j_username` 表单 | 服务器 `xwiki.cfg` 里的 `xwiki.authentication.oa.key`；此时 `users[].password` 不参与登录 |
+
+OA 模式的签名是 `md5(pid + userLoginId + timestamp + key)`，脚本会自动生成并访问
+`/xwiki/oa-login?pid=...&userLoginId=...&timestamp=...&sign=...`。密钥按以下优先级读取：
+
+1. 环境变量 `XWIKI_OA_KEY`（推荐，避免把密钥写进 config.json）
+2. `login.oa.key`
+3. `login.oa.keyFile`（只放密钥的文件）
+4. `login.oa.xwikiCfg`（直接指向服务器 `xwiki.cfg`，读取 `xwiki.authentication.oa.key`）
+
+```json
+"login": {
+  "mode": "oa",
+  "oa": { "path": "/oa-login", "pid": "realtime-perf", "key": "", "xwikiCfg": "D:\\xwiki\\WEB-INF\\xwiki.cfg" }
+}
+```
+
+**典型报错**：日志里出现 `401`、然后
+`page.fill: Timeout 30000ms exceeded ... waiting for locator('input[name="j_username"]...')`，
+说明实例根本没有本地密码表单（用的是 SSO），按上面的 `oa` 模式配置即可。
+脚本在找不到表单时会先探测 `/oa-login`，命中就把这条提示写进错误信息。
+
+## 人工验证：4 用户丢字 / 版本覆盖
+
+`verify/` 下有三个独立脚本，分别验证“丢字漏字”“中文输入法”“保存后被覆盖”：
+
+```bash
+cd tools/realtime-playwright
+node verify/chars.mjs --url http://localhost:8080/xwiki --xwiki-cfg /path/to/xwiki.cfg --users 4
+node verify/ime.mjs   --url http://localhost:8080/xwiki --xwiki-cfg /path/to/xwiki.cfg --users 4
+node verify/save.mjs  --url http://localhost:8080/xwiki --xwiki-cfg /path/to/xwiki.cfg --users 4
+node verify/soak.mjs  --url http://localhost:8080/xwiki --xwiki-cfg /path/to/xwiki.cfg --users 5 --minutes 10
+```
+
+`soak.mjs` 是 10 分钟长跑：5 人持续输入、周期性保存，每个词都记入 `verify/results/soak-<id>.json|csv`
+（`user, seq, word, elapsed_ms, present_on_server, occurrences`），跑完自动核对丢失、重复、新会话可见性和
+浏览器合并报错；运行中每次保存还会刷新 `.partial.json` 快照，中途被强杀也不丢数据。
+
+判据、参数和输出解读见 [verify/README.md](verify/README.md)。
+
+## 配置自检（改完 config.json 先跑这个）
+
+```bash
+node realtime-wysiwyg-load.js --config config.json --check-config
+```
+
+它会打印解析后的 `login.mode`、密钥是否读到、以及首个账号的真实登录探测结果，**不启动浏览器**：
+
+```
+"login": { "mode": "oa", "path": "/oa-login", "oaKeyFound": true, "oaKeyLength": 21 }
+[OK] OA login probe for "PerfUser1" -> HTTP 302 .../bin/view/Main/
+```
+
+如果输出是 `"mode": "form"`，说明 config.json 里没有生效的 `login` 块（改错文件、或多了一层嵌套）。
+如果是 `[FAIL] ... 签名校验失败`，说明 `login.oa.key` 和服务器 `xwiki.cfg` 不一致；
+`当前用户 xxx 不存在` 则是账号没同步到 XWiki。离线包里双击 `check-config.bat` 效果相同。
+
 ## 准备
 
 ```bash
@@ -71,6 +135,8 @@ cp config.example.json config.json
   > 注意：`.../bin/view/...` 是查看页地址，即使加上 `#edit` 也不会打开编辑器。
   > 脚本会自动把 `.../bin/view/...#edit` 这种常见的错误写法改写成对应的 `.../bin/edit/...` 地址，
   > 但最可靠的还是直接填复制到的编辑页 URL。
+  > 短链 `.../xwiki/p/<code>` 会 302 到 `/bin/view/...`；脚本也能在打开后重建成 `/bin/edit/...`
+  > 并继续（会记录 `edit-url-rewritten` 事件），但它多一次跳转，正式测还是填编辑页 URL。
 - 把 8 个用户的 `username` 和 `password` 替换成测试账号。
 - 第一次运行建议保持 `headless` 为 `false`，这样可以直接观察浏览器行为。
 

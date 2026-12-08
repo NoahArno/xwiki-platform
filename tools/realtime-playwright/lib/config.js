@@ -10,10 +10,23 @@ export const DEFAULT_CONFIG = Object.freeze({
   navigationTimeoutMs: 60000,
   actionTimeoutMs: 30000,
   login: {
+    // "form": fill the XWiki login form (username/password).
+    // "oa":   sign in through the OA SSO servlet (/oa-login?...&sign=md5(pid+user+timestamp+key)).
+    mode: 'form',
     path: '/bin/login/XWiki/XWikiLogin',
     usernameSelector: 'input[name="j_username"], input[name="username"], input#j_username',
     passwordSelector: 'input[name="j_password"], input[name="password"], input#j_password',
-    submitSelector: '#loginForm input[type="submit"], #loginForm button[type="submit"]'
+    submitSelector: '#loginForm input[type="submit"], #loginForm button[type="submit"]',
+    oa: {
+      path: '/oa-login',
+      pid: 'realtime-perf',
+      // Signing key. Leave empty and use one of the alternatives below, or set XWIKI_OA_KEY.
+      key: '',
+      // Path to a file containing only the key.
+      keyFile: '',
+      // Path to the server's xwiki.cfg; the key is read from xwiki.authentication.oa.key.
+      xwikiCfg: ''
+    }
   },
   selectors: {
     editor: [
@@ -128,6 +141,7 @@ export function loadConfigFromObject(input, baseDir = process.cwd()) {
   config.selectors.tableCell = normalizeSelectorList(config.selectors.tableCell, 'selectors.tableCell');
   config.selectors.randomTextBlock = normalizeSelectorList(config.selectors.randomTextBlock,
     'selectors.randomTextBlock');
+  validateLoginConfig(config.login);
   validateRandomEditingConfig(config.randomEditing);
   validateBrowserConfig(config.browser);
 
@@ -166,6 +180,73 @@ function normalizeEditURL(url) {
     return `${match[1]}edit/${match[2]}`;
   }
   return url;
+}
+
+// Turn a resolved view URL (including one reached through a /p/<code> short link)
+// into the equivalent WYSIWYG edit URL. Returns null when there is nothing to rewrite.
+export function rewriteViewURLToEdit(url) {
+  let parsed;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return null;
+  }
+  if (!parsed.pathname.includes('/bin/view/')) {
+    return null;
+  }
+  parsed.pathname = parsed.pathname.replace('/bin/view/', '/bin/edit/');
+  if (!parsed.searchParams.has('editor')) {
+    parsed.searchParams.set('editor', 'wysiwyg');
+  }
+  return parsed.toString();
+}
+
+function validateLoginConfig(login) {
+  if (login.mode !== 'form' && login.mode !== 'oa') {
+    throw new Error('Configuration field login.mode must be "form" or "oa".');
+  }
+  if (login.mode === 'oa') {
+    requireString(login.oa.path, 'login.oa.path');
+    requireString(login.oa.pid, 'login.oa.pid');
+    if (!resolveOaKey(login)) {
+      throw new Error('login.mode is "oa" but no signing key was found. Put it in login.oa.key, ' +
+        'login.oa.keyFile, login.oa.xwikiCfg (xwiki.authentication.oa.key) or the XWIKI_OA_KEY env var.');
+    }
+  }
+}
+
+// The key can come from four places, in order of precedence:
+//   1. XWIKI_OA_KEY env var (keeps the secret out of config.json)
+//   2. login.oa.key
+//   3. login.oa.keyFile
+//   4. login.oa.xwikiCfg -> xwiki.authentication.oa.key
+export function resolveOaKey(login) {
+  const oa = login?.oa || {};
+  const fromEnv = process.env.XWIKI_OA_KEY;
+  if (fromEnv && fromEnv.trim()) {
+    return fromEnv.trim();
+  }
+  if (oa.key && String(oa.key).trim()) {
+    return String(oa.key).trim();
+  }
+  for (const [file, pattern] of [
+    [oa.keyFile, null],
+    [oa.xwikiCfg, /^xwiki\.authentication\.oa\.key\s*=\s*(.+?)\s*$/m]
+  ]) {
+    if (!file) {
+      continue;
+    }
+    try {
+      const content = fs.readFileSync(path.resolve(file), 'utf8');
+      const value = pattern ? content.match(pattern)?.[1]?.trim() : content.trim();
+      if (value) {
+        return value;
+      }
+    } catch {
+      // Fall through: a missing helper file simply means this source has no key.
+    }
+  }
+  return '';
 }
 
 function validateBrowserConfig(browser) {
