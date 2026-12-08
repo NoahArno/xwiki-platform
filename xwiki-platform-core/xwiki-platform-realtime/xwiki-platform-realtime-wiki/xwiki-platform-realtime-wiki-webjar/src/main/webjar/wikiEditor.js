@@ -55,7 +55,8 @@ define('xwiki-realtime-wikiEditor', [
       // The real-time toolbar, showing the list of connected users.
       this.toolbar = new Toolbar({
         save: (...args) => this.saver?.save(...args),
-        leave: () => Interface.getAllowRealtimeCheckbox().click()
+        leave: () => Interface.getAllowRealtimeCheckbox().click(),
+        cancel: () => this.onAbort()
       });
 
       this.realtimeInput = ChainPadNetflux.start(this.getRealtimeOptions());

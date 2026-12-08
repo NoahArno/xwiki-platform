@@ -826,6 +826,7 @@ define('xwiki-realtime-wysiwyg', [
       this._connection.toolbar = new Toolbar({
         save: (...args) => this._saver?.save(...args),
         leave: () => Interface.getAllowRealtimeCheckbox().click(),
+        cancel: () => this._onAbort(),
         selectUser: userId => {
           const editableContentLocation = this._editor.getContentWrapper().ownerDocument.defaultView.location;
           const baseHref = editableContentLocation.href.split('#')[0] || '';

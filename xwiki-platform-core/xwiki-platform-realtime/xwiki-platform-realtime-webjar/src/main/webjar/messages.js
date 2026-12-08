@@ -32,6 +32,8 @@ define('xwiki-realtime-messages', {
     'forbidden',
     'autoAcceptSave',
     'autoSaveSummary',
+    'cancelEditing',
+    'cancelEditing.hint',
     'join.error',
     'unsavedChangesRestored',
     'unsavedChangesRestoreFailed',

@@ -21,9 +21,10 @@ define('xwiki-realtime-toolbar', [
   'jquery',
   'xwiki-realtime-config',
   'xwiki-realtime-document',
+  'xwiki-l10n!xwiki-realtime-messages',
   'moment',
   'moment-jdateformatparser'
-], function($, realtimeConfig, xwikiDocument, moment) {
+], function($, realtimeConfig, xwikiDocument, Messages, moment) {
   'use strict';
 
   class Toolbar {
@@ -31,6 +32,7 @@ define('xwiki-realtime-toolbar', [
       this._config = {
         save: () => {},
         leave: () => {},
+        cancel: () => {},
         selectUser: (userId) => {},
         ...config
       };
@@ -57,6 +59,7 @@ define('xwiki-realtime-toolbar', [
       this._createVersionModal();
       this._createLeaveModal();
       this._activateDoneButton();
+      this._activateCancelButton();
 
       this.onConnectionStatusChange(1 /* connecting */);
     }
@@ -89,6 +92,44 @@ define('xwiki-realtime-toolbar', [
         //
         this._config.save();
       });
+    }
+
+    _activateCancelButton() {
+      const cancelButton = document.createElement('button');
+      cancelButton.type = 'button';
+      cancelButton.className = 'btn btn-default realtime-action-cancel';
+      cancelButton.style.marginLeft = '.5em';
+      cancelButton.title = Messages['cancelEditing.hint'];
+      cancelButton.textContent = Messages.cancelEditing;
+      cancelButton.addEventListener('click', event => {
+        event.preventDefault();
+        this._cancelEditing();
+      });
+      // Add the Cancel Edit button next to the Done button group (not inside its dropdown), so that the user doesn't
+      // have to leave the collaboration session first in order to cancel editing.
+      this._doneButton.parentElement.after(cancelButton);
+    }
+
+    async _cancelEditing() {
+      try {
+        // Leave the realtime session first, so that the standard edit toolbar is restored. The editor integration is
+        // responsible for flushing the uncommitted work before leaving the session.
+        await this._config.cancel();
+      } catch (error) {
+        console.error('Failed to leave the realtime session.', error);
+        return;
+      }
+      // Trigger the standard Cancel action, which discards the unsaved changes, returns to view mode and releases the
+      // edit lock.
+      const cancelButton = this._oldToolbar
+        .querySelector('input[name="action_cancel"], button[name="action_cancel"]');
+      if (cancelButton) {
+        cancelButton.click();
+      } else {
+        // In-place editing doesn't have a standard Cancel button, so we trigger the event consumed by the in-place
+        // editor instead.
+        $(this._oldToolbar).trigger('xwiki:actions:cancel');
+      }
     }
 
     _createLeaveModal() {
