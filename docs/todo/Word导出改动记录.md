@@ -3,7 +3,7 @@
 > 状态：**方案已验证，源码已回退，内网未部署**
 > 记录日期：2026-12-08（实施与验证：2026-11-24）
 > 适用版本：XWiki 18.1.0（本 fork）
-> 配套文档：[Word导出部署手册.md](Word导出部署手册.md)
+> 配套文档：[Word导出部署手册.md](../v2/Word导出部署手册.md)
 
 ---
 
@@ -206,7 +206,7 @@ soffice --headless --norestore --convert-to "docx:MS Word 2007 XML" --outdir /tm
 
 ## 7. 内网部署待办（Kylin V10 aarch64）
 
-详细步骤见 [Word导出部署手册.md](Word导出部署手册.md)，这里只留检查项：
+详细步骤见 [Word导出部署手册.md](../v2/Word导出部署手册.md)，这里只留检查项：
 
 - [ ] 确认 `uname -m` = aarch64、`ldd --version` ≥ 2.28、`/etc/kylin-release`
 - [ ] 安装 LibreOffice（优先 `yum install libreoffice-writer libreoffice-core`）
@@ -249,7 +249,7 @@ soffice --headless --norestore --convert-to "docx:MS Word 2007 XML" --outdir /tm
 
 ## 10. 参考
 
-- 部署手册（内网 Kylin V10）：[Word导出部署手册.md](Word导出部署手册.md)
+- 部署手册（内网 Kylin V10）：[Word导出部署手册.md](../v2/Word导出部署手册.md)
 - 关键源码：
   - `xwiki-platform-core/xwiki-platform-oldcore/src/main/java/com/xpn/xwiki/web/ExportAction.java`
   - `xwiki-platform-core/xwiki-platform-oldcore/src/main/java/com/xpn/xwiki/internal/export/OfficeExporter.java`
