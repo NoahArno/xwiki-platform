@@ -37,6 +37,11 @@
   <syntaxId>xwiki/2.1</syntaxId>
   <hidden>true</hidden>
   <content>{{velocity}}
+## 只有管理员可以创建空间（入口隐藏之外的服务端兜底，避免直接访问 URL 绕过）。
+#if (!$services.security.authorization.hasAccess('admin', $services.model.getEntityReference('WIKI')))
+  {{error}}只有管理员可以创建空间。如需新建空间，请联系管理员。{{/error}}
+  #stop
+#end
 #set($title = $services.localization.render('spaces.create.title'))
 #set($discard = $doc.setTitle($title))
 

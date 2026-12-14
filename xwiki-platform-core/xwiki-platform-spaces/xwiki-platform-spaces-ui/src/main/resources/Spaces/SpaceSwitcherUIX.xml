@@ -167,7 +167,10 @@
     &lt;/a&gt;
     &lt;ul class="dropdown-menu"&gt;
       &lt;li&gt;&lt;a href="$xwiki.getURL('Spaces.WebHome')"&gt;$services.localization.render('spaces.switcher.viewAll')&lt;/a&gt;&lt;/li&gt;
-      &lt;li&gt;&lt;a href="$xwiki.getURL('Spaces.CreateSpace')"&gt;$services.localization.render('spaces.switcher.createSpace')&lt;/a&gt;&lt;/li&gt;
+      ## 创建空间只对管理员开放（入口隐藏，服务端还有 Spaces.CreateSpace 里的兜底判断）。
+      #if ($services.security.authorization.hasAccess('admin', $services.model.getEntityReference('WIKI')))
+        &lt;li&gt;&lt;a href="$xwiki.getURL('Spaces.CreateSpace')"&gt;$services.localization.render('spaces.switcher.createSpace')&lt;/a&gt;&lt;/li&gt;
+      #end
     &lt;/ul&gt;
   &lt;/li&gt;
 #end

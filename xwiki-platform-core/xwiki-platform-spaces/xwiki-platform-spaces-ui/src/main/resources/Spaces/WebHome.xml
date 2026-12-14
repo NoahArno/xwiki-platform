@@ -42,9 +42,12 @@
 
 = ${title} =
 
+## 创建空间只对管理员开放（入口隐藏，服务端还有 Spaces.CreateSpace 里的兜底判断）。
+#if ($services.security.authorization.hasAccess('admin', $services.model.getEntityReference('WIKI')))
 {{info}}
 $services.localization.render('spaces.directory.createNew') [[$services.localization.render('spaces.create.title')&gt;&gt;Spaces.CreateSpace]]
 {{/info}}
+#end
 
 ## ---------------------------------------------------------------------------
 ## 列表范围：public（默认，含没有 type 的老空间）/ personal / all。
