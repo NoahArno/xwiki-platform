@@ -41,6 +41,18 @@
 {{velocity wiki="false"}}
 #if ($xcontext.action == 'get')
   #updateDocTreeConfigFromRequest
+  ## Resolve the 'personalSpaces' marker added by the navigation panel into concrete space exclusions. Passing
+  ## all personal spaces in the request URL would make it exceed Tomcat's request header limit when there are
+  ## many users (HTTP 400).
+  #if ($docTreeConfig.exclusions.contains('personalSpaces'))
+    #set ($discard = $docTreeConfig.exclusions.remove('personalSpaces'))
+    #set ($statement = "select doc.space from Document doc, doc.object(SpaceCode.SpaceClass) as obj "
+      + "where doc.name = 'WebHome' and obj.type = :spaceType")
+    #set ($query = $services.query.xwql($statement).bindValue('spaceType', 'personal').addFilter('hidden/space'))
+    #foreach ($result in $query.execute())
+      #set ($discard = $docTreeConfig.exclusions.add("space:$services.model.escape($result, 'SPACE')"))
+    #end
+  #end
   #handleDocumentTreeRequest
 #end
 {{/velocity}}

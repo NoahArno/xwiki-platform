@@ -178,8 +178,14 @@
     <property>
       <content>{{velocity}}
 #navigationPanelHeader($services.localization.render('xe.panels.navigation'))
-## Escape special characters in macro parameter values.
-#set ($openToDoc = $doc.documentReference.toString().replaceAll('([~"])', '~$1'))
+## Escape special characters in macro parameter values. Don't open the tree to documents in the XWiki space
+## (user profiles): the space is excluded from the tree, but openTo would still expand its WebHome and expose
+## every profile in the space.
+#set ($openToDoc = '')
+#set ($docSpaceRefs = $doc.documentReference.spaceReferences)
+#if ($docSpaceRefs.size() == 0 || $docSpaceRefs.get(0).name != 'XWiki')
+  #set ($openToDoc = 'document:' + $doc.documentReference.toString().replaceAll('([~"])', '~$1'))
+#end
 ## Apply the configured page exclusions.
 #set ($config = $xwiki.getDocument('PanelsCode.NavigationConfiguration'))
 #set ($exclusions = $collectiontool.set)
@@ -258,17 +264,14 @@
     #set ($discard = $services.async.use('navigation_space', $navigationCacheKey))
   #end
 #end
-## Exclude top level personal spaces from the global Home navigation to avoid clutter.
+## Hide top level personal spaces from the global Home navigation. We only pass a short marker in the tree
+## URL and resolve the personal spaces on the server (see XWiki.DocumentTree) because adding one exclusion per
+## personal space to the URL exceeds Tomcat's request header limit when there are many users (HTTP 400).
 #if ($spaceRoot == '')
-  #set ($statement = "select doc.space from Document doc, doc.object(SpaceCode.SpaceClass) as obj "
-    + "where doc.name = 'WebHome' and obj.type = :spaceType")
-  #set ($query = $services.query.xwql($statement).bindValue('spaceType', 'personal').addFilter('hidden/space'))
-  #foreach ($result in $query.execute())
-    #set ($discard = $exclusions.add("space:$services.model.escape($result, 'SPACE')"))
-  #end
+  #set ($discard = $exclusions.add('personalSpaces'))
 #end
 #set ($exclusions = $stringtool.join($exclusions, ','))
-{{documentTree showTranslations="false" showAttachments="false" compact="true" openTo="document:$openToDoc"
+{{documentTree showTranslations="false" showAttachments="false" compact="true" openTo="$openToDoc"
   exclusions="$exclusions" root="$spaceRoot" /}}
 #panelfooter()
 {{/velocity}}</content>
